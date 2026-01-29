@@ -1,0 +1,22 @@
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+
+# Decompiled game code and an old build. They stay on the PC.
+legacy/Puck/
+legacy/workshop-1.1.0/
+
+# tools/gym: what the programs make, and the pictures they start from (its README says where to get them)
+tools/gym/sources/
+tools/gym/unity.log
+tools/gym/out/*
+!tools/gym/out/cube.bin
+tools/gym/unity/Build/
+tools/gym/unity/Library/
+tools/gym/unity/Logs/
+tools/gym/unity/Temp/
+tools/gym/unity/UserSettings/
+tools/gym/unity/Assets/Gym/Made*
+tools/gym/unity/Assets/Gym/Textures*

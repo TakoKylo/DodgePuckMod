@@ -1,0 +1,161 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net4.8</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>DodgePuckMod</AssemblyName>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <!-- Game install paths -->
+  <PropertyGroup>
+    <GameDir>C:\Program Files (x86)\Steam\steamapps\common\Puck</GameDir>
+    <GameManaged>$(GameDir)\Puck_Data\Managed</GameManaged>
+    <DeployDir>C:\Program Files (x86)\Steam\steamapps\common\Puck\Plugins\DodgePuckMod</DeployDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Harmony -->
+    <Reference Include="0Harmony">
+      <HintPath>$(GameManaged)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <!-- Main game assemblies -->
+    <Reference Include="Puck">
+      <HintPath>$(GameManaged)\Puck.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <Reference Include="Assembly-CSharp-firstpass">
+      <HintPath>$(GameManaged)\Assembly-CSharp-firstpass.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <!-- Unity core -->
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(GameManaged)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(GameManaged)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <!-- Unity Netcode -->
+    <Reference Include="Unity.Netcode.Runtime">
+      <HintPath>$(GameManaged)\Unity.Netcode.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    
+    <Reference Include="Unity.Collections">
+  <HintPath>$(GameManaged)\Unity.Collections.dll</HintPath>
+  <Private>false</Private>
+</Reference>
+
+<Reference Include="UnityEngine.JSONSerializeModule">
+  <HintPath>$(GameManaged)\UnityEngine.JSONSerializeModule.dll</HintPath>
+  <Private>false</Private>
+</Reference>
+
+<Reference Include="UnityEngine.UnityWebRequestWWWModule">
+  <HintPath>$(GameManaged)\UnityEngine.UnityWebRequestWWWModule.dll</HintPath>
+  <Private>false</Private>
+</Reference>
+
+<Reference Include="UnityEngine.UnityWebRequestModule">
+  <HintPath>$(GameManaged)\UnityEngine.UnityWebRequestModule.dll</HintPath>
+  <Private>false</Private>
+</Reference>
+
+<Reference Include="UnityEngine.UnityWebRequestAudioModule">
+  <HintPath>$(GameManaged)\UnityEngine.UnityWebRequestAudioModule.dll</HintPath>
+  <Private>false</Private>
+</Reference>
+
+<Reference Include="UnityEngine.AudioModule">
+  <HintPath>$(GameManaged)\UnityEngine.AudioModule.dll</HintPath>
+  <Private>false</Private>
+</Reference>
+
+<Reference Include="UnityEngine.UnityWebRequestTextureModule">
+  <HintPath>$(GameManaged)\UnityEngine.UnityWebRequestTextureModule.dll</HintPath>
+  <Private>false</Private>
+</Reference>
+
+    <!-- UI Toolkit -->
+    <Reference Include="UnityEngine.UIElementsModule">
+      <HintPath>$(GameManaged)\UnityEngine.UIElementsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(GameManaged)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    
+    <Reference Include="UnityEngine.TextCoreTextEngineModule">
+      <HintPath>$(GameManaged)\UnityEngine.TextCoreTextEngineModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    
+    <Reference Include="UnityEngine.TextCoreFontEngineModule">
+      <HintPath>$(GameManaged)\UnityEngine.TextCoreFontEngineModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(GameManaged)\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    
+    <!-- Input System -->
+    <Reference Include="Unity.InputSystem">
+      <HintPath>$(GameManaged)\Unity.InputSystem.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(GameManaged)\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    
+    <!-- Newtonsoft JSON -->
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(GameManaged)\Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Exclude Puck folder from compilation - these are reference files only -->
+  <ItemGroup>
+    <Compile Remove="Puck\**" />
+    <EmbeddedResource Remove="Puck\**" />
+    <None Remove="Puck\**" />
+  </ItemGroup>
+  
+  <!-- Copy sound files to plugin folder -->
+  <ItemGroup>
+    <None Include="dodgeball sound.mp3">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="Dodgeball Hit.mp3">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <!-- Copy DLL into workshop folder after build -->
+  <Target Name="CopyToPuckPlugins" AfterTargets="Build">
+    <MakeDir Directories="$(DeployDir)" />
+    <MakeDir Directories="$(DeployDir)\StreamingAssets\sounds" />
+    <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll"
+          DestinationFolder="$(DeployDir)"
+          OverwriteReadOnlyFiles="true" />
+    <Copy SourceFiles="dodgeball sound.mp3;Dodgeball Hit.mp3"
+          DestinationFolder="$(DeployDir)\StreamingAssets\sounds"
+          OverwriteReadOnlyFiles="true" />
+    <Message Importance="high" Text="Copied $(AssemblyName).dll → $(DeployDir)" />
+  </Target>
+
+</Project>
