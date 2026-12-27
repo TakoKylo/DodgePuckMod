@@ -1,0 +1,122 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using Unity.Netcode;
+
+namespace Dodgeball
+{
+    /// <summary>
+    /// Adds game modes to the game's own mode list and swaps the running one. Nothing in here knows
+    /// about dodgeball: any mod that puts a mode in <c>GameModeManager.gameModeMap</c> can be switched to.
+    /// </summary>
+    internal static class GameModes
+    {
+        public const string Fallback = "public";
+
+        // IGameMode and the manager's fields are not public.
+        private static readonly FieldInfo MapField = Member(AccessTools.Field(typeof(GameModeManager), "gameModeMap"), "gameModeMap");
+        private static readonly FieldInfo SelectedField = Member(AccessTools.Field(typeof(GameModeManager), "selectedGameMode"), "selectedGameMode");
+        private static readonly MethodInfo SelectMethod = Member(AccessTools.Method(typeof(GameModeManager), "SelectGameMode"), "SelectGameMode");
+        private static readonly MethodInfo DeselectMethod = Member(AccessTools.Method(typeof(GameModeManager), "DeselectGameMode"), "DeselectGameMode");
+        private static readonly MethodInfo EnableMethod = Member(AccessTools.Method(typeof(GameModeManager), "EnableSelectedGameMode"), "EnableSelectedGameMode");
+        private static readonly MethodInfo DisableMethod = Member(AccessTools.Method(typeof(GameModeManager), "DisableSelectedGameMode"), "DisableSelectedGameMode");
+
+        private static readonly Dictionary<string, object> Ours = new Dictionary<string, object>();
+
+        private static T Member<T>(T member, string name) where T : MemberInfo =>
+            member ?? throw new MissingMemberException(nameof(GameModeManager), name);
+
+        private static GameModeManager Manager => Managers.GameMode;
+
+        private static IDictionary Map(GameModeManager manager) => (IDictionary)MapField.GetValue(manager);
+
+        public static IEnumerable<string> Names => Manager ? Map(Manager).Keys.Cast<string>() : Enumerable.Empty<string>();
+
+        public static bool Exists(string name) => Manager && Map(Manager).Contains(name);
+
+        public static object Selected => Manager ? SelectedField.GetValue(Manager) : null;
+
+        public static string Current
+        {
+            get
+            {
+                var selected = Selected;
+                if (selected == null) return null;
+                foreach (DictionaryEntry entry in Map(Manager))
+                    if (ReferenceEquals(entry.Value, selected)) return (string)entry.Key;
+                return null;
+            }
+        }
+
+        public static void Register(string name, object mode)
+        {
+            Ours[name] = mode;
+            if (!Manager) return;   // Awake has not run yet; the patch below adds it then.
+            Map(Manager)[name] = mode;
+            SelectIfConfigured(name);
+        }
+
+        public static void Unregister(string name)
+        {
+            Ours.Remove(name);
+            if (!Manager) return;
+            if (Current == name)
+            {
+                if (NetworkManager.Singleton && NetworkManager.Singleton.IsServer) Switch(Fallback);
+                else DeselectMethod.Invoke(Manager, null);
+            }
+            Map(Manager).Remove(name);
+        }
+
+        /// <summary>The server may have picked its mode before this mod was loaded, and not found ours.</summary>
+        private static void SelectIfConfigured(string name)
+        {
+            if (Selected != null || !NetworkManager.Singleton || !NetworkManager.Singleton.IsServer) return;
+            var server = Managers.Server;
+            if (!server || server.ServerConfig?.gameMode != name) return;
+            SelectMethod.Invoke(Manager, new object[] { name });
+            if (Manager.Level) EnableMethod.Invoke(Manager, null);
+        }
+
+        /// <summary>
+        /// Server: ends the running mode and starts another in the same session. Never call this from
+        /// inside the running mode (a chat command, a vote): use <see cref="RequestSwitch"/>.
+        /// </summary>
+        public static bool Switch(string name)
+        {
+            var game = Managers.Game;
+            var server = Managers.Server;
+            if (!Manager || !game || !server || !NetworkManager.Singleton.IsServer || !Manager.Level || !Exists(name)) return false;
+
+            string previous = Current;
+            game.Server_StopSlowMotion();
+            DisableMethod.Invoke(Manager, null);
+            // The next mode only sets itself up when the phase changes, and it also starts in warmup.
+            game.Server_SetGameState(GamePhase.None, 0, 1, 0, 0, false);
+            // The game reads the mode's name from here when it records a match.
+            server.ServerConfig.gameMode = name;
+            SelectMethod.Invoke(Manager, new object[] { name });
+            EnableMethod.Invoke(Manager, null);
+            Log.Info($"game mode changed from {previous ?? "none"} to {name}");
+            return true;
+        }
+
+        /// <summary>Switches at the start of the next frame, once the running mode has finished what it is doing.</summary>
+        public static void RequestSwitch(string name, Action done = null) => Runner.NextFrame(() =>
+        {
+            if (Switch(name)) done?.Invoke();
+        });
+
+        [HarmonyPatch(typeof(GameModeManager), "RegisterGameModes")]
+        private static class AddOurModes
+        {
+            private static void Postfix(GameModeManager __instance)
+            {
+                foreach (var mode in Ours) Map(__instance)[mode.Key] = mode.Value;
+            }
+        }
+    }
+}

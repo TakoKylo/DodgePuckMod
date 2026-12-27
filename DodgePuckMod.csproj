@@ -1,0 +1,112 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net4.8</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>DodgePuckMod</AssemblyName>
+    <RootNamespace>Dodgeball</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <!-- Only src\ is compiled. legacy\ is the B202-era mod, kept for reference. -->
+  <ItemGroup>
+    <Compile Include="src\**\*.cs" />
+  </ItemGroup>
+
+  <!--
+    A normal build deploys into the installed game. To build without touching it:
+        dotnet build -c Release -p:PluginDir=C:\PuckServers\builds\DodgePuckMod
+  -->
+  <PropertyGroup>
+    <GameDir>C:\Program Files (x86)\Steam\steamapps\common\Puck</GameDir>
+    <GameManaged>$(GameDir)\Puck_Data\Managed</GameManaged>
+    <PluginDir>$(GameDir)\Plugins\DodgePuckMod</PluginDir>
+  </PropertyGroup>
+
+  <!-- Everything the live game ships, except the BCL copies that clash with net4.8's own. -->
+  <ItemGroup>
+    <GameLibs Include="$(GameManaged)\*.dll"
+              Exclude="$(GameManaged)\System.dll;$(GameManaged)\System.*.dll;$(GameManaged)\mscorlib.dll;$(GameManaged)\netstandard.dll" />
+    <Reference Include="@(GameLibs)">
+      <HintPath>%(GameLibs.FullPath)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!--
+    The loader picks the highest "B<build>" folder that isn't newer than the running game,
+    and only treats the mod as compatible when that number matches exactly. So the number is
+    read from the installed game on every build (same approach as MaxPractice).
+  -->
+  <UsingTask TaskName="ReadPuckBuildNumber" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <GlobalGameManagers ParameterType="System.String" Required="true" />
+      <BuildNumber ParameterType="System.String" Output="true" />
+      <VersionString ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        byte[] b = File.ReadAllBytes(GlobalGameManagers);
+        var rx = new Regex(@"^(\d{3,5})(\.\d+)*$");
+        for (int i = 0; i + 8 <= b.Length; i += 4)
+        {
+            int len = BitConverter.ToInt32(b, i);
+            if (len < 3 || len > 16 || i + 4 + len > b.Length) continue;
+            bool ok = true;
+            for (int k = 0; k < len && ok; k++)
+            {
+                byte c = b[i + 4 + k];
+                ok = (c >= (byte)'0' && c <= (byte)'9') || c == (byte)'.';
+            }
+            if (!ok) continue;
+            string s = System.Text.Encoding.ASCII.GetString(b, i + 4, len);
+            Match m = rx.Match(s);
+            if (!m.Success) continue;
+            ushort n;
+            if (!ushort.TryParse(m.Groups[1].Value, out n) || n == 0) continue;
+            VersionString = s;
+            BuildNumber = n.ToString();
+            break;
+        }
+        if (string.IsNullOrEmpty(BuildNumber))
+        {
+            Log.LogError("Could not find the game version in " + GlobalGameManagers +
+                         ". Pass it by hand: dotnet build -p:GameBuild=<number>");
+            return false;
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="DetectGameBuild">
+    <ReadPuckBuildNumber Condition="'$(GameBuild)' == ''"
+                         GlobalGameManagers="$(GameDir)\Puck_Data\globalgamemanagers">
+      <Output TaskParameter="BuildNumber" PropertyName="GameBuild" />
+      <Output TaskParameter="VersionString" PropertyName="GameVersionString" />
+    </ReadPuckBuildNumber>
+    <PropertyGroup>
+      <DeployDir>$(PluginDir)\B$(GameBuild)</DeployDir>
+    </PropertyGroup>
+    <Message Importance="high" Condition="'$(GameVersionString)' != ''"
+             Text="Detected Puck build B$(GameBuild) (Application.version &quot;$(GameVersionString)&quot;)" />
+    <Message Importance="high" Condition="'$(GameVersionString)' == ''"
+             Text="Using Puck build B$(GameBuild) from -p:GameBuild" />
+  </Target>
+
+  <Target Name="DeployPlugin" AfterTargets="Build" DependsOnTargets="DetectGameBuild">
+    <ItemGroup>
+      <SoundAssets Include="assets\sounds\*.*" />
+      <TextureAssets Include="assets\textures\*.*" />
+    </ItemGroup>
+    <MakeDir Directories="$(DeployDir);$(DeployDir)\sounds;$(DeployDir)\textures" />
+    <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFolder="$(DeployDir)" OverwriteReadOnlyFiles="true" />
+    <Copy SourceFiles="@(SoundAssets)" DestinationFolder="$(DeployDir)\sounds" OverwriteReadOnlyFiles="true" />
+    <Copy SourceFiles="@(TextureAssets)" DestinationFolder="$(DeployDir)\textures" OverwriteReadOnlyFiles="true" />
+    <Message Importance="high" Text="Copied $(AssemblyName).dll, sounds and textures to $(DeployDir)" />
+  </Target>
+
+</Project>

@@ -1,0 +1,49 @@
+using UnityEngine;
+
+namespace Dodgeball
+{
+    /// <summary>
+    /// Server: the gym has square corners where the rink's boards are round, so straight walls stand in
+    /// for the boards while the mode runs. Only balls ever get that far back.
+    /// </summary>
+    internal sealed class Walls
+    {
+        private const float Thickness = 3f;     // a fast ball must not get through in one step
+
+        private readonly Collider boards;
+        private readonly GameObject straight;
+
+        public Walls(Level level)
+        {
+            var found = level.transform.Find("Rink/Colliders/Barrier Collider");
+            if (!found || !found.TryGetComponent(out boards))
+            {
+                Log.Warn("the rink's boards were not found, so the corners stay round");
+                return;
+            }
+            straight = new GameObject("Dodgeball Walls") { layer = boards.gameObject.layer };
+            straight.transform.SetParent(level.transform, false);
+            var bounds = boards.bounds;
+            foreach (int side in new[] { 1, -1 })
+            {
+                Add(new Vector3(side * (Court.HalfWidth + Thickness / 2f), bounds.center.y, 0f), new Vector3(Thickness, bounds.size.y, 2f * (Court.HalfLength + Thickness)));
+                Add(new Vector3(0f, bounds.center.y, side * (Court.HalfLength + Thickness / 2f)), new Vector3(2f * (Court.HalfWidth + Thickness), bounds.size.y, Thickness));
+            }
+            boards.enabled = false;
+        }
+
+        private void Add(Vector3 centre, Vector3 size)
+        {
+            var wall = straight.AddComponent<BoxCollider>();
+            wall.center = centre;
+            wall.size = size;
+            wall.sharedMaterial = boards.sharedMaterial;
+        }
+
+        public void Remove()
+        {
+            if (boards) boards.enabled = true;
+            if (straight) Object.Destroy(straight);
+        }
+    }
+}
