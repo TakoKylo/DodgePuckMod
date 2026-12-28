@@ -24,7 +24,7 @@ namespace Dodgeball
         /// <summary>Lit by the game, and takes shadows.</summary>
         public static Material Lit => Get("lit", "Universal Render Pipeline/Particles/Lit", "Universal Render Pipeline/Particles/Unlit", "Sprites/Default");
 
-        /// <summary>See-through and unlit: trails, window panes, the closing court.</summary>
+        /// <summary>See-through and unlit: trails, the closing court.</summary>
         public static Material Clear => Get("clear", "Sprites/Default", "Universal Render Pipeline/Particles/Unlit");
 
         /// <summary>Lit, with a picture from the mod's textures folder that the colours tint.</summary>

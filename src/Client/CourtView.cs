@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace Dodgeball
 {
@@ -29,6 +28,23 @@ namespace Dodgeball
             if (fits) return;
             Hide();
             var watch = Stopwatch.StartNew();
+            gym = new GameObject("Dodgeball Gym");
+            gym.transform.SetParent(level.transform, false);
+            if (Gym.PutUp(gym.transform, court))
+            {
+                HideArena(level);
+                Log.Info($"gym up in {watch.ElapsedMilliseconds} ms, {hidden.Count} parts of the arena hidden");
+            }
+            else
+            {
+                Look.Place(gym.transform, "Lines", Own(Gym.Lines(court).ToMesh("Dodgeball Lines")), Look.Baked);
+                Log.Warn("only the lines are up, on the ice");
+            }
+            PrepareClosing();
+        }
+
+        private static void HideArena(Level level)
+        {
             foreach (var path in Replaced)
             {
                 var part = level.transform.Find(path);
@@ -44,22 +60,15 @@ namespace Dodgeball
                     hidden.Add(renderer);
                 }
             }
-
-            gym = new GameObject("Dodgeball Gym");
-            gym.transform.SetParent(level.transform, false);
-            Look.Place(gym.transform, "Hall", Own(Gym.Hall().ToMesh("Dodgeball Hall")), Look.Baked);
-            LightEvenly(Look.Place(gym.transform, "Planks", Own(Gym.Planks(court).ToMesh("Dodgeball Planks")), Look.Picture("wood.jpg")));
-            LightEvenly(Look.Place(gym.transform, "Lines", Own(Gym.Lines(court).ToMesh("Dodgeball Lines")), Look.Lit));
-            LightEvenly(Look.Place(gym.transform, "Signs", Own(Gym.Signs(court).ToMesh("Dodgeball Signs")), Look.Picture("caution.jpg")));
-            Look.Place(gym.transform, "Window Panes", Own(Gym.WindowPanes().ToMesh("Dodgeball Window Panes")), Look.Clear);
-            HangNets();
-            PrepareClosing();
-            Log.Info($"gym up in {watch.ElapsedMilliseconds} ms, {hidden.Count} parts of the arena hidden");
         }
 
         public static void Hide()
         {
-            if (gym) Object.Destroy(gym);
+            if (gym)
+            {
+                gym.SetActive(false);   // it is only gone at the end of the frame
+                Object.Destroy(gym);
+            }
             gym = null;
             closing = null;
             foreach (var renderer in hidden)
@@ -67,12 +76,14 @@ namespace Dodgeball
             hidden.Clear();
             foreach (var thing in owned) Object.Destroy(thing);
             owned.Clear();
+            Gym.TakeDown();
         }
 
         /// <summary>Closes the court in during sudden death.</summary>
         public static void Tick()
         {
             if (!gym) return;
+            Gym.TurnClocks();
             var game = GlobalStateManager.GameState;
             bool on = game.Phase == GamePhase.Play && game.IsOvertime;
             var area = Wire.State.AreaNow(on);
@@ -87,56 +98,6 @@ namespace Dodgeball
         {
             owned.Add(thing);
             return thing;
-        }
-
-        /// <summary>
-        /// The floor's light is in its colours. The game's only live light on it is a weak sun, there for
-        /// the shadows, so the rest is evened out to bring open floor back to the colours it was given.
-        /// </summary>
-        private static void LightEvenly(MeshRenderer floor)
-        {
-            const float ambient = 0.68f;
-            var probe = new SphericalHarmonicsL2();
-            probe.AddAmbientLight(new Color(ambient, ambient, ambient));
-            var block = new MaterialPropertyBlock();
-            block.CopySHCoefficientArraysFrom(new[] { probe });
-            floor.lightProbeUsage = LightProbeUsage.CustomProvided;
-            floor.reflectionProbeUsage = ReflectionProbeUsage.Off;
-            floor.SetPropertyBlock(block);
-        }
-
-        // ---- the nets along the sides ----
-
-        private static void HangNets()
-        {
-            const float mesh = 0.24f;    // one opening in the net
-            const int texels = 32;
-            var texture = Own(new Texture2D(texels, texels, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 8 });
-            var pixels = new Color32[texels * texels];
-            for (int y = 0; y < texels; y++)
-            for (int x = 0; x < texels; x++)
-                pixels[y * texels + x] = new Color32(62, 64, 70, (byte)(x < 2 || y < 2 ? 140 : 0));
-            texture.SetPixels32(pixels);
-            texture.Apply(true, true);
-            var material = Own(new Material(Look.Clear) { mainTexture = texture });
-
-            float height = Gym.NetTopY - Gym.SideWallY, length = 2f * Court.HalfLength;
-            foreach (int side in new[] { 1, -1 })
-            {
-                float x = side * (Court.HalfWidth + Gym.NetBack);
-                var net = Own(new Mesh { name = "Dodgeball Net" });
-                net.vertices = new[]
-                {
-                    new Vector3(x, Gym.SideWallY, -length / 2f), new Vector3(x, Gym.SideWallY, length / 2f),
-                    new Vector3(x, Gym.NetTopY, length / 2f), new Vector3(x, Gym.NetTopY, -length / 2f),
-                };
-                net.uv = new[] { new Vector2(0f, 0f), new Vector2(length / mesh, 0f), new Vector2(length / mesh, height / mesh), new Vector2(0f, height / mesh) };
-                net.colors = new[] { Color.white, Color.white, Color.white, Color.white };
-                net.triangles = new[] { 0, 1, 2, 0, 2, 3 };     // the material draws both sides
-                net.RecalculateNormals();
-                net.RecalculateBounds();
-                Look.Place(gym.transform, "Net", net, material);
-            }
         }
 
         // ---- sudden death ----

@@ -8,7 +8,7 @@
     <RootNamespace>Dodgeball</RootNamespace>
     <LangVersion>latest</LangVersion>
     <!-- Raise it with every version that goes out: when two copies are on, the newest one runs (OneCopy.cs). -->
-    <Version>2.1.1</Version>
+    <Version>2.2.0</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
 
@@ -107,12 +107,14 @@
     <ItemGroup>
       <SoundAssets Include="assets\sounds\*.*" />
       <TextureAssets Include="assets\textures\*.*" />
+      <GymAssets Include="assets\gym\*.*" />
     </ItemGroup>
-    <MakeDir Directories="$(DeployDir);$(DeployDir)\sounds;$(DeployDir)\textures" />
+    <MakeDir Directories="$(DeployDir);$(DeployDir)\sounds;$(DeployDir)\textures;$(DeployDir)\gym" />
     <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFolder="$(DeployDir)" OverwriteReadOnlyFiles="true" />
     <Copy SourceFiles="@(SoundAssets)" DestinationFolder="$(DeployDir)\sounds" OverwriteReadOnlyFiles="true" />
     <Copy SourceFiles="@(TextureAssets)" DestinationFolder="$(DeployDir)\textures" OverwriteReadOnlyFiles="true" />
-    <Message Importance="high" Text="Copied $(AssemblyName).dll, sounds and textures to $(DeployDir)" />
+    <Copy SourceFiles="@(GymAssets)" DestinationFolder="$(DeployDir)\gym" OverwriteReadOnlyFiles="true" />
+    <Message Importance="high" Text="Copied $(AssemblyName).dll, sounds, textures and gym to $(DeployDir)" />
   </Target>
 
 </Project>
