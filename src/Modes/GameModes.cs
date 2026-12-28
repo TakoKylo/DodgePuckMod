@@ -68,10 +68,15 @@ namespace Dodgeball
             Map(Manager).Remove(name);
         }
 
-        /// <summary>After another copy of the mod registered the same names.</summary>
+        /// <summary>
+        /// After another copy of the mod had the same names. If the server was on that copy's mode, there is
+        /// none selected now.
+        /// </summary>
         public static void PutBack()
         {
-            if (Manager) PutInto(Manager);
+            if (!Manager) return;
+            PutInto(Manager);
+            foreach (var name in Ours.Keys.ToList()) SelectIfConfigured(name);
         }
 
         private static void PutInto(GameModeManager manager)

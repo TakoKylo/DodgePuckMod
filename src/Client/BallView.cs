@@ -3,7 +3,7 @@ using UnityEngine.Rendering;
 
 namespace Dodgeball
 {
-    /// <summary>Makes a puck look like a dodgeball. A trail shows while it is fast enough to put someone out.</summary>
+    /// <summary>Makes a puck look like a dodgeball. It has a trail for as long as it can put someone out.</summary>
     internal sealed class BallView : MonoBehaviour
     {
         private const string PuckMesh = "puck";
@@ -37,7 +37,8 @@ namespace Dodgeball
         {
             puck = GetComponent<Puck>();
             var mine = transform.Find(PuckMesh);
-            if (mine && mine.TryGetComponent(out original)) original.forceRenderingOff = true;
+            if (mine) mine.TryGetComponent(out original);
+            HidePuck();
 
             float radius = Wire.State.Court.BallRadius;
             if (!mesh || meshRadius != radius)
@@ -64,11 +65,24 @@ namespace Dodgeball
             trail.emitting = false;
         }
 
-        private void Update() => trail.emitting = puck.PredictedSpeed >= Wire.State.Court.MinimumHitSpeed;
+        private void Update() => trail.emitting = Wire.IsLive(puck);
+
+        // Late, so that it comes after what other mods did in this frame.
+        private void LateUpdate() => HidePuck();
+
+        /// <summary>
+        /// The puck sits inside the ball, where the game's silhouette option would show it through the ball.
+        /// Baseball makes balls out of pucks as well, and shows every puck again when it stops, which is a
+        /// frame after dodgeball started. It does that with forceRenderingOff, so this is the other switch.
+        /// </summary>
+        private void HidePuck()
+        {
+            if (original && original.enabled) original.enabled = false;
+        }
 
         private void OnDestroy()
         {
-            if (original) original.forceRenderingOff = false;
+            if (original) original.enabled = true;
             if (ball) Destroy(ball);
             if (trail) Destroy(trail.gameObject);
         }

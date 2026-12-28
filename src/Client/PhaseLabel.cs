@@ -2,7 +2,7 @@ using HarmonyLib;
 
 namespace Dodgeball
 {
-    /// <summary>The scoreboard's words for what is going on: rounds, not periods.</summary>
+    /// <summary>The scoreboard's words for what is going on: rounds, not periods. Sudden death is where the time is, see <see cref="SuddenDeathClock"/>.</summary>
     [HarmonyPatch(typeof(GameplayUtils), nameof(GameplayUtils.GetHumanizedGamePhase))]
     internal static class PhaseLabel
     {
@@ -15,7 +15,7 @@ namespace Dodgeball
                     __result = "GET READY";
                     break;
                 case GamePhase.Play:
-                    __result = isOvertime ? "SUDDEN DEATH" : "ROUND " + period;
+                    __result = "ROUND " + period;
                     break;
                 case GamePhase.BlueScore:
                 case GamePhase.RedScore:

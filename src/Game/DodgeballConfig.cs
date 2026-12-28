@@ -34,7 +34,7 @@ namespace Dodgeball
         public float ballRadius { get; set; } = 0.25f;
         public float ballBounciness { get; set; } = 0.8f;
 
-        /// <summary>How fast a ball must be going, in m/s, to put someone out.</summary>
+        /// <summary>How fast a ball must be, in m/s, to put someone out: when it leaves the stick, or when it hits them.</summary>
         public float minimumHitSpeed { get; set; } = 5f;
 
         public bool friendlyFire { get; set; } = false;

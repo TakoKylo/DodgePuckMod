@@ -101,7 +101,7 @@ namespace Dodgeball
                     Tell("YOU'RE BACK IN", "Nobody can put you out for a moment.", Color.white, ToastTone.Success);
                     break;
                 case Happening.RoundWon:
-                    Tell(happening.Team == PlayerTeam.Blue ? "BLUE WINS THE ROUND" : "RED WINS THE ROUND", null, PlayerUtils.GetTeamColor(happening.Team), ToastTone.Success);
+                    Tell(happening.Team == PlayerTeam.Blue ? "BLUE WINS THE ROUND" : "RED WINS THE ROUND", null, Ink(happening.Team), ToastTone.Success);
                     break;
                 case Happening.RoundDrawn:
                     Tell("ROUND DRAWN", "Nobody gets the point.", Color.white, ToastTone.Info);
@@ -242,7 +242,7 @@ namespace Dodgeball
             else if (place >= 0)
             {
                 var watched = TeamCamera.Watching;
-                Fill(watched ? "WATCHING " + PlayerUtils.WrapInTeamColor(PlayerUtils.GetDisplayName(watched).ToUpper(), watched.Team) : "YOU'RE OUT", Color.white, ToastTone.Error,
+                Fill(watched ? "WATCHING " + Inked(PlayerUtils.GetDisplayName(watched).ToUpper(), watched.Team) : "YOU'RE OUT", Color.white, ToastTone.Error,
                     game.IsOvertime ? "You're back next round."
                         : place == 0 ? "You're next. One goal by your team brings you back."
                         : $"You're {Ordinal(place + 1)} in line. Every goal by your team brings one player back.",
@@ -279,7 +279,7 @@ namespace Dodgeball
 
         private static List<ulong> Teammates(PlayerTeam team) => Wire.State.Out.Where(id => Find(id) is Player player && player && player.Team == team).ToList();
 
-        private static string Ordinal(int n)
+        internal static string Ordinal(int n)
         {
             string ending = n % 100 / 10 == 1 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
             return n + ending;
@@ -294,8 +294,17 @@ namespace Dodgeball
             if (!player) return "SOMEONE";
             string name = PlayerUtils.IsIdentityHidden(player.SteamId) ? PlayerUtils.GetDisplayName(player) : player.Username;
             if (name.Length > LongestName) name = name.Substring(0, char.IsHighSurrogate(name[LongestName - 3]) ? LongestName - 4 : LongestName - 2).TrimEnd() + "..";
-            return PlayerUtils.WrapInTeamColor(name.ToUpper(), player.Team);
+            return Inked(name.ToUpper(), player.Team);
         }
+
+        /// <summary>The team's colour, but lighter: names have to be readable on thin glass over a brown floor and a red wall.</summary>
+        private static Color Ink(PlayerTeam team)
+        {
+            Color.RGBToHSV(PlayerUtils.GetTeamColor(team), out float hue, out float saturation, out _);
+            return Color.HSVToRGB(hue, saturation * 0.7f, 1f);
+        }
+
+        private static string Inked(string text, PlayerTeam team) => StringUtils.WrapInColor(text, "#" + ColorUtility.ToHtmlStringRGB(Ink(team)));
 
         // ---- building it ----
 

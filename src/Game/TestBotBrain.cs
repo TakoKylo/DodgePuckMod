@@ -14,6 +14,7 @@ namespace Dodgeball
         private const float KeepOff = 2f;       // how close to a line it wants to be
         private const float Braking = 3.5f;     // m/s²
         private const float LookEvery = 0.4f;
+        private const float Hardest = 29f;      // m/s, the game allows 30
 
         private readonly DodgeballGameMode mode;
         private readonly bool plays;
@@ -123,27 +124,30 @@ namespace Dodgeball
             bool atGoal = !mode.InSuddenDeath && mode.WaitingFor(me.Team).Any() && Random.value < 0.35f;
             if (targets.Count == 0 && !atGoal) return;
 
-            Vector3 target, moving = Vector3.zero;
-            float speed;
+            Vector3 shot;
             if (atGoal)
             {
-                target = new Vector3(Random.Range(-1.3f, 1.3f), 0.5f, -side * 40.3f);
-                speed = 28f;
+                // Low: it may bounce on its way there.
+                var way = new Vector3(Random.Range(-1.3f, 1.3f), 0f, -side * 40.3f) - from;
+                shot = Vector3.ProjectOnPlane(way, Vector3.up).normalized * 28f + Vector3.up * 4.5f;
             }
             else
             {
                 var victim = targets.OrderBy(p => Vector3.Distance(from, p.PlayerBody.transform.position) + Random.value * 12f).First().PlayerBody;
-                target = victim.transform.position + new Vector3(Random.Range(-0.4f, 0.4f), 0.7f, 0f);
-                moving = victim.Rigidbody.linearVelocity;
-                speed = Random.Range(16f, 24f);
+                var target = victim.transform.position + new Vector3(Random.Range(-0.4f, 0.4f), 0.9f, 0f);
+                float time = Vector3.Distance(from, target) / Random.Range(17f, 24f);
+                shot = Vector3.ClampMagnitude(Arc(ball, target + victim.Rigidbody.linearVelocity * time - from, time), Hardest);
             }
-            float time = Vector3.Distance(from, target) / speed;
-            var flat = target + moving * time - from;
-            flat.y = 0f;
-            // Long throws are kept low and bounce on, or they would sail over everyone.
-            float up = Mathf.Min(4.5f, (target.y - from.y) / time - Physics.gravity.y * time / 2f);
-            EventManager.Trigger(new PuckTouched(ball, me, true));
-            ball.Rigidbody.linearVelocity = flat.normalized * speed + Vector3.up * up;
+            Flight.Throw(ball, me, shot);
+        }
+
+        /// <summary>How to throw the ball to have it that far away after this time, without a bounce on the way.</summary>
+        internal static Vector3 Arc(Puck ball, Vector3 way, float time)
+        {
+            // The air slows it down, so it gets as far as it would in this time without.
+            float drag = Mathf.Max(ball.Rigidbody.linearDamping, 0.001f);
+            float worth = (1f - Mathf.Exp(-drag * time)) / drag;
+            return (way - Physics.gravity * ((time - worth) / drag)) / worth;
         }
     }
 }

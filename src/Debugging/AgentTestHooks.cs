@@ -29,7 +29,14 @@ namespace Dodgeball
             ["dodge"] = "mode, phase, score, who is out, back line, every player and ball",
             ["style"] = "[name filter] meshes (vertices, triangles) and material values of the arena",
             ["throw"] = "x y z vx vy vz: a ball thrown by the player from there, at that velocity",
-            ["touch"] = "the player gets a stick on the fastest ball",
+            ["follow"] = "x y z vx vy vz [and the same for a second ball]: tells everything the first one touches for a second",
+            ["touch"] = "[seconds, speed]: the player gets a stick on the ball that was thrown last, keeps it there that long, and it goes on that much slower (0.5 is half)",
+            ["tidy"] = "takes all balls away",
+            ["early"] = "/command [arguments]: the player types it as someone in the game does, so that it runs right before a physics step",
+            ["swing"] = "pitch from to seconds [blade x y z lift]: a real shot, the player swings their stick at a ball in front of them",
+            ["check"] = "from now on says of every hit whether the ball had bounced, going by how it moved",
+            ["checked"] = "how many there were so far",
+            ["storm"] = "seconds [shots per second, seed]: all kinds of shots at everyone",
             ["lines"] = "the clock and where the lines are",
             ["rest"] = "watches the balls for a second and says how much each moves",
             ["layers"] = "the layers that matter here, what they collide with, and a skater's mass properties",
@@ -52,11 +59,33 @@ namespace Dodgeball
                 case "positions": DumpPositions(); break;
                 case "dodge": DumpGame(); break;
                 case "style": DumpStyle(args.Length > 0 ? args[0] : "Level"); break;
-                case "throw": Throw(player, args.Select(a => float.Parse(a, CultureInfo.InvariantCulture)).ToArray()); break;
+                case "throw": Throw(player, Numbers(args)); break;
+                case "follow":
+                    var shot = Numbers(args);
+                    if (shot.Length >= 12) Throw(player, shot.Skip(6).ToArray());
+                    Throw(player, shot, ball => Runner.Run(ShotChecks.Follow(ball, 1f)));
+                    break;
                 case "touch":
-                    var fastest = PuckRegistry.GetPucks().OrderByDescending(p => p.Rigidbody.linearVelocity.magnitude).First();
-                    Log.Info($"touched a ball at {fastest.transform.position} doing {fastest.VelocityBeforeCollisions.magnitude:F1}");
-                    EventManager.Trigger(new PuckTouched(fastest, player, true));
+                    if (!thrown) break;
+                    Log.Info($"touched the ball at {thrown.transform.position} doing {thrown.VelocityBeforeCollisions.magnitude:F1}");
+                    var hold = Numbers(args);
+                    if (hold.Length > 1) thrown.Rigidbody.linearVelocity *= hold[1];
+                    Runner.Run(KeepStickOn(thrown, player, hold.Length > 0 ? hold[0] : 0f));
+                    break;
+                case "tidy":
+                    foreach (var ball in PuckRegistry.GetPucks().ToList()) EventManager.Trigger(new PuckDespawnRequested(ball));
+                    break;
+                case "early": TypeEarly(player, args); break;
+                case "swing":
+                    var v = Numbers(args);
+                    float Number(int i, float otherwise) => i < v.Length ? v[i] : otherwise;
+                    Runner.Run(ShotChecks.Swing(player, v[0], v[1], v[2], v[3], (int)Number(4, 0f), new Vector3(Number(5, 0f), Number(6, 0f), Number(7, 1.6f)), Number(8, 0f)));
+                    break;
+                case "check": ShotChecks.Watch(); break;
+                case "checked": ShotChecks.Sum(); break;
+                case "storm":
+                    var storm = Numbers(args);
+                    Runner.Run(ShotChecks.Storm(storm[0], storm.Length > 1 ? (int)storm[1] : 8, storm.Length > 2 ? (int)storm[2] : 1));
                     break;
                 case "lines":
                     if (GameModes.Selected is DodgeballGameMode running && running.IsInitialized)
@@ -72,6 +101,23 @@ namespace Dodgeball
                 default: Log.Warn("unknown debug action " + name); break;
             }
         }
+
+        /// <summary>
+        /// What the server is sent over the network runs before the physics step of that frame, and what
+        /// comes in over the test bridge after it. For balls that are taken away and put back that matters:
+        /// the old ones are only gone at the end of the frame.
+        /// </summary>
+        private static void TypeEarly(Player player, string[] words)
+        {
+            void Type(float deltaTime)
+            {
+                PhysicsManager.OnBeforeSimulate -= Type;
+                EventManager.Trigger(new ChatCommandReceived(player.OwnerClientId, words[0].ToLower(), words.Skip(1).ToArray()));
+            }
+            PhysicsManager.OnBeforeSimulate += Type;
+        }
+
+        private static float[] Numbers(string[] args) => args.Select(a => float.Parse(a, CultureInfo.InvariantCulture)).ToArray();
 
         private static void DumpScene(string filter)
         {
@@ -189,12 +235,26 @@ namespace Dodgeball
                 if (balls[i]) Log.Info($"ball {i} moved {((high[i] - low[i]) * 1000f).ToString("F1")} mm, lowest {low[i].y:F4}, up to {up[i]:F3} m/s up or down, spin {spin[i]:F2}, asleep={balls[i].Rigidbody.IsSleeping()} grounded={balls[i].IsGrounded}");
         }
 
-        private static void Throw(Player player, float[] v)
+        private static System.Collections.IEnumerator KeepStickOn(Puck ball, Player player, float seconds)
+        {
+            float until = Time.fixedTime + seconds;
+            do
+            {
+                if (ball) Flight.Throw(ball, player, ball.Rigidbody.linearVelocity);
+                yield return new WaitForFixedUpdate();
+            }
+            while (Time.fixedTime < until);
+        }
+
+        private static Puck thrown;
+
+        private static void Throw(Player player, float[] v, System.Action<Puck> then = null)
         {
             EventManager.Trigger(new PuckSpawnRequested(new Vector3(v[0], v[1], v[2]), Quaternion.identity, false, puck =>
             {
-                EventManager.Trigger(new PuckTouched(puck, player, true));
-                puck.Rigidbody.linearVelocity = new Vector3(v[3], v[4], v[5]);
+                thrown = puck;
+                Flight.Throw(puck, player, new Vector3(v[3], v[4], v[5]));
+                then?.Invoke(puck);
             }));
         }
 

@@ -7,12 +7,13 @@ namespace Dodgeball
     /// <summary>
     /// Dodgeball as one of the game's own modes, running on the server.
     ///
-    /// A match is a series of rounds. Get hit by a ball an opponent threw, or cross the centre line or
-    /// your back line, and you are out: you watch until a teammate scores in the other team's goal,
-    /// which brings back whoever has been out the longest. Get your stick on a shot and tip it into your
-    /// own net, and whoever shot it is out instead. The last team with someone standing takes the round.
-    /// If the clock runs out first it is sudden death: nobody comes back, and the court closes in, first
-    /// from behind up to the dotted lines and then from all around, until only the centre circle is left.
+    /// A match is a series of rounds. Get hit by a ball an opponent shot that hasn't bounced yet, or cross
+    /// the centre line or your back line, and you are out: you watch until a teammate scores in the other
+    /// team's goal, which brings back whoever has been out the longest. Getting your stick on a shot
+    /// doesn't stop it, but tip it into your own net and whoever shot it is out. The last team with
+    /// someone standing takes the round. If the clock runs out first it is sudden death: nobody comes
+    /// back, and the court closes in, first from behind up to the dotted lines and then from all around,
+    /// until only the centre circle is left.
     ///
     /// Rounds use the game's own phases: FaceOff (lined up), Play, BlueScore/RedScore (round won) or
     /// Intermission (round drawn). The period number is the round, and overtime is sudden death.
@@ -39,7 +40,10 @@ namespace Dodgeball
             public int Revives;
         }
 
-        /// <summary>Whose ball it is, and the opponent whose shot it was if they only just got a stick on it.</summary>
+        /// <summary>
+        /// Who last had a stick on a ball, and the opponent whose shot it was if they only just did. This
+        /// is for goals, which also count when it bounced. Who it puts out is up to <see cref="Flight"/>.
+        /// </summary>
         private struct Throw
         {
             public Player By;
@@ -47,34 +51,30 @@ namespace Dodgeball
             public float TippedAt;
         }
 
-        /// <summary>A ball that touched someone. It is judged after the physics step, see <see cref="Flight"/>.</summary>
-        private struct Touch
-        {
-            public Puck Ball;
-            public Player Player;
-            public Player Thrower;
-            public Vector3 Velocity;
-            public Vector3 Where;
-        }
-
         private readonly EventListener listener = new EventListener();
         private readonly Dictionary<PlayerPosition, Vector3> hockeyStarts = new Dictionary<PlayerPosition, Vector3>();
         private readonly Dictionary<Puck, Throw> throws = new Dictionary<Puck, Throw>();
-        private readonly List<Touch> touches = new List<Touch>();
         private readonly Dictionary<Player, Tally> tallies = new Dictionary<Player, Tally>();
         private readonly List<Puck> toRecycle = new List<Puck>();
+        private readonly List<float> toPlace = new List<float>();
+        private readonly HashSet<ulong> live = new HashSet<ulong>();
 
         private Court court;
         private Walls walls;
         private bool roundCheckDue;
         private bool stateDirty;
         private double closingSince;
+        private float nextLiveCheck;
         private bool sidesClosing;
         private bool clockStopped;
         private int faceOffsWaited;
+        private int placeAfterFrame;
+
+        private const string SettingsFile = "./dodgeball_game_mode_config.json";
+        private const string SettingsFileArgument = "--dodgeballGameModeConfigPath";
 
         public DodgeballGameMode()
-            : base("./dodgeball_game_mode_config.json", "--dodgeballGameModeConfigPath", "--dodgeballGameModeConfig", "PUCK_DODGEBALL_GAME_MODE_CONFIG")
+            : base(SettingsFile, SettingsFileArgument, "--dodgeballGameModeConfig", "PUCK_DODGEBALL_GAME_MODE_CONFIG")
         {
         }
 
@@ -87,6 +87,12 @@ namespace Dodgeball
         internal Area AreaNow => court.AreaAt(SuddenDeathSeconds);
 
         // ---- lifecycle ----
+
+        public override bool Initialize(Level level, ServerManager serverManager, GameManager gameManager, ChatManager chatManager, ReplayManager replayManager, VoteManager voteManager, AudioManager audioManager)
+        {
+            if (!IsInitialized) OldSettings.Update(CommandLineUtils.GetCommandLineArgument(SettingsFileArgument) ?? SettingsFile);
+            return base.Initialize(level, serverManager, gameManager, chatManager, replayManager, voteManager, audioManager);
+        }
 
         // The first thing Initialize does that has both the level and the config, and still before warmup starts.
         protected override void HandleConfigLoaded()
@@ -279,8 +285,8 @@ namespace Dodgeball
             ForgetWhoIsOut();
             foreach (var body in PlayerRegistry.GetPlayerBodies()) Knockdown.Forget(body);
             throws.Clear();
-            touches.Clear();
             toRecycle.Clear();
+            toPlace.Clear();
             roundCheckDue = false;
             closingSince = 0;
             stateDirty = true;
@@ -334,28 +340,42 @@ namespace Dodgeball
             int count = Mathf.Max(1, Config.ballCount);
             const float spread = 18f;   // the rink is 22.5 to each side
             for (int i = 0; i < count; i++)
-                SpawnBall(count == 1 ? 0f : Mathf.Lerp(-spread, spread, i / (count - 1f)));
+                QueueBall(count == 1 ? 0f : Mathf.Lerp(-spread, spread, i / (count - 1f)));
         }
 
-        private void SpawnBall(float x) =>
-            EventManager.Trigger(new PuckSpawnRequested(new Vector3(x, Config.ballRadius + 0.1f, 0f), Quaternion.identity, false, null));
+        /// <summary>A new ball on the centre line, in the next frame: whatever this one took away is still there until it ends.</summary>
+        private void QueueBall(float x)
+        {
+            toPlace.Add(x);
+            placeAfterFrame = Time.frameCount;
+        }
+
+        private void PlaceBalls()
+        {
+            if (toPlace.Count == 0 || Time.frameCount <= placeAfterFrame) return;
+            foreach (float x in toPlace) EventManager.Trigger(new PuckSpawnRequested(RoomForBall(x), Quaternion.identity, false, null));
+            toPlace.Clear();
+        }
+
+        /// <summary>That place on the centre line, or the closest one with nothing in it. A ball that starts inside something gets shot away.</summary>
+        private Vector3 RoomForBall(float x)
+        {
+            const float gap = 0.1f;
+            float reach = Config.ballRadius + gap, end = Court.HalfWidth - 2f * reach;
+            Vector3 At(float there) => new Vector3(there, reach, 0f);
+            for (float off = 0f; off < end; off += 2f * reach)
+                foreach (float there in new[] { x - off, x + off })
+                    if (Mathf.Abs(there) <= end && !Physics.CheckSphere(At(there), reach, ~LayerMask.GetMask("Ice"), QueryTriggerInteraction.Ignore))
+                        return At(there);
+            return At(x);
+        }
 
         // None of the touch handlers call the base, which keeps hockey statistics: shots, saves, possession.
         protected override void HandlePuckTouched(Puck puck, Player player, bool isStick)
         {
-            if (isStick)
-            {
-                if (!IsOut(player)) TakeBall(puck, player);
-                return;
-            }
-            // The ball's own speed: skating into one that is lying there is not a hit.
-            var velocity = puck.VelocityBeforeCollisions;
-            if (velocity.magnitude < Config.minimumHitSpeed) return;
-            throws.TryGetValue(puck, out var ball);
-            touches.Add(new Touch { Ball = puck, Player = player, Thrower = ball.By, Velocity = velocity, Where = puck.transform.position });
+            if (isStick && !IsOut(player)) TakeBall(puck, player);
         }
 
-        /// <summary>Also how a block works: the ball is yours now.</summary>
         private void TakeBall(Puck puck, Player player)
         {
             throws.TryGetValue(puck, out var before);
@@ -373,7 +393,6 @@ namespace Dodgeball
                 now.TippedAt = Time.time;
             }
             throws[puck] = now;
-            if (puck.TryGetComponent<Flight>(out var flight)) flight.Restart();
         }
 
         protected override void HandlePuckReleased(Puck puck, Player player, bool isStick, Vector3 position, Vector3 velocity, float releasedAt)
@@ -402,19 +421,32 @@ namespace Dodgeball
 
         private void JudgeTouches()
         {
-            foreach (var touch in touches) JudgeTouch(touch);
-            touches.Clear();
+            foreach (var puck in PuckRegistry.GetPucks())
+                if (puck && puck.TryGetComponent<Flight>(out var flight)) flight.Step(this);
         }
 
-        private void JudgeTouch(Touch touch)
+        /// <summary>Lets everyone see which balls are dangerous: those have a trail.</summary>
+        private void ShowLiveBalls()
         {
-            Player player = touch.Player, thrower = touch.Thrower;
+            if (Time.fixedTime < nextLiveCheck) return;
+            nextLiveCheck = Time.fixedTime + 0.05f;
+            live.Clear();
+            foreach (var puck in PuckRegistry.GetPucks())
+                if (puck && puck.TryGetComponent<Flight>(out var flight) && flight.IsLive(Config.minimumHitSpeed)) live.Add(puck.NetworkObjectId);
+            Wire.Publish(live);
+        }
+
+        /// <summary>A ball has come to somebody's body: are they out?</summary>
+        internal void JudgeTouch(Puck puck, Flight flight, Touch touch)
+        {
+            var player = touch.Player;
             if (!player || IsOut(player)) return;
-            bool counts = GameManager.Phase == GamePhase.Play && thrower && thrower != player
-                && (thrower.Team != player.Team || Config.friendlyFire) && !IsProtected(player);
-            if (!counts)
+            var thrower = flight.ShooterAt(touch, Config.minimumHitSpeed, Config.friendlyFire);
+            if (!thrower || GameManager.Phase != GamePhase.Play || IsProtected(player))
             {
-                Announce(new GameEvent { What = Happening.HarmlessHit, Subject = Id(player), Other = Id(thrower), Where = touch.Where });
+                // The ball's own speed: skating into one that is lying there makes no sound.
+                if (touch.Velocity.magnitude >= Config.minimumHitSpeed)
+                    Announce(new GameEvent { What = Happening.HarmlessHit, Subject = Id(player), Other = Id(thrower), Where = touch.Where });
                 return;
             }
 
@@ -422,17 +454,19 @@ namespace Dodgeball
             ShowTally(thrower);
             var push = Vector3.ProjectOnPlane(touch.Velocity, Vector3.up);
             PutOut(player, Vector3.ClampMagnitude(push * 0.2f, 4f));
-
-            var hit = new GameEvent { What = Happening.Hit, Subject = Id(player), Other = Id(thrower), Team = player.Team, Where = touch.Where };
-            Player via = null;
-            if (touch.Ball && touch.Ball.TryGetComponent<Flight>(out var flight) && flight.Struck == player)
+            if (throws.TryGetValue(puck, out var ball))
             {
-                hit.Part = flight.Part;
-                hit.Off = flight.Off;
-                if (flight.OffPlayer != player && flight.OffPlayer != thrower) via = flight.OffPlayer;
-                if (hit.Off == Bounce.Player && !via) hit.Off = Bounce.None;
-                hit.Via = Id(via);
+                // It did its work, so whoever shot it can't go out as well when it ends up in the net.
+                ball.TippedFrom = null;
+                throws[puck] = ball;
             }
+
+            var via = flight.Between(thrower, player);
+            var hit = new GameEvent
+            {
+                What = Happening.Hit, Subject = Id(player), Other = Id(thrower), Team = player.Team, Where = touch.Where,
+                Part = touch.Part, Off = via ? Bounce.Player : Bounce.None, Via = Id(via),
+            };
             Announce(hit, $"{PlayerUtils.GetColoredUsername(thrower)} hit {PlayerUtils.GetColoredUsername(player)}: {Words.How(hit)}" + (via ? " " + PlayerUtils.GetColoredUsername(via) : ""));
         }
 
@@ -487,8 +521,10 @@ namespace Dodgeball
                 GameManager.Server_StartTicking();
             }
             JudgeTouches();
+            ShowLiveBalls();
             if (GameManager.Phase == GamePhase.Play) CheckLines();
             CheckBalls();
+            PlaceBalls();
             ClearFloor();
             if (!sidesClosing && InSuddenDeath && AreaNow.Side < Court.HalfWidth)
             {
@@ -568,12 +604,12 @@ namespace Dodgeball
                 else if (outside > 0f) puck.Rigidbody.AddForce(area.Outwards(position) * -BallPushback, ForceMode.Acceleration);
             }
             if (toRecycle.Count == 0) return;
-            foreach (var puck in toRecycle.ToList())
+            var gone = toRecycle.ToList();      // each one taken away also leaves that list
+            foreach (var puck in gone)
                 if (puck && puck.IsSpawned) EventManager.Trigger(new PuckDespawnRequested(puck));
-            int balls = toRecycle.Count;
             toRecycle.Clear();
             if (GameManager.Phase == GamePhase.Play || GameManager.Phase == GamePhase.Warmup)
-                for (int i = 0; i < balls; i++) SpawnBall(0f);
+                for (int i = 0; i < gone.Count; i++) QueueBall(0f);
         }
 
         /// <summary>

@@ -67,12 +67,15 @@ namespace Dodgeball
         private const string HelloMessage = "Dodgeball.Hello";
         private const string StateMessage = "Dodgeball.State";
         private const string EventMessage = "Dodgeball.Event";
+        private const string LiveMessage = "Dodgeball.Live";    // since 2.1.1; clients from before that ignore it
         private const byte Version = 4;
         private const int MaxPlayers = 64;
+        private const int MaxLive = 64;
 
         private static readonly HashSet<ulong> Listeners = new HashSet<ulong>();
         private static CustomMessagingManager registeredWith;
         private static bool saidHello;
+        private static HashSet<ulong> live;     // null as long as the server hasn't said anything about it
 
         public static SharedState State { get; private set; } = new SharedState();
 
@@ -83,6 +86,12 @@ namespace Dodgeball
 
         /// <summary>The server's time in seconds, which clients know as well.</summary>
         public static double Now => Net ? Net.ServerTime.Time : 0;
+
+        /// <summary>
+        /// Whether a ball can put someone out at this moment. On a server from before 2.1.1 every fast
+        /// ball can.
+        /// </summary>
+        public static bool IsLive(Puck ball) => live != null ? live.Contains(ball.NetworkObjectId) : ball.PredictedSpeed >= State.Court.MinimumHitSpeed;
 
         public static void Tick()
         {
@@ -113,6 +122,7 @@ namespace Dodgeball
             {
                 registeredWith.RegisterNamedMessageHandler(StateMessage, OnState);
                 registeredWith.RegisterNamedMessageHandler(EventMessage, OnEvent);
+                registeredWith.RegisterNamedMessageHandler(LiveMessage, OnLive);
             }
         }
 
@@ -127,7 +137,7 @@ namespace Dodgeball
         public static void Shutdown()
         {
             if (registeredWith != null && Net && Net.CustomMessagingManager == registeredWith)
-                foreach (var name in new[] { HelloMessage, StateMessage, EventMessage })
+                foreach (var name in new[] { HelloMessage, StateMessage, EventMessage, LiveMessage })
                     registeredWith.UnregisterNamedMessageHandler(name);
             Reset();
             StateChanged = null;
@@ -138,6 +148,7 @@ namespace Dodgeball
         {
             registeredWith = null;
             saidHello = false;
+            live = null;
             Listeners.Clear();
             // On a server the running mode owns the state, and may have set it before the first tick.
             if (!Net || !Net.IsServer) Apply(new SharedState());
@@ -174,6 +185,14 @@ namespace Dodgeball
             registeredWith.SendNamedMessage(EventMessage, clients, writer);
         }
 
+        /// <summary>The balls that can put someone out now. Clients hear about it when that changes.</summary>
+        public static void Publish(HashSet<ulong> liveBalls)
+        {
+            if (live != null && live.SetEquals(liveBalls)) return;
+            live = new HashSet<ulong>(liveBalls);
+            SendLive(Reachable());
+        }
+
         /// <summary>Connected clients that don't have the mod.</summary>
         public static ulong[] WithoutMod() => Net && Net.IsServer
             ? Net.ConnectedClientsIds.Where(id => id != NetworkManager.ServerClientId && !Listeners.Contains(id)).ToArray()
@@ -205,6 +224,15 @@ namespace Dodgeball
             registeredWith.SendNamedMessage(StateMessage, clients, writer);
         }
 
+        private static void SendLive(IReadOnlyList<ulong> clients)
+        {
+            if (clients.Count == 0 || live == null) return;
+            using var writer = new FastBufferWriter(1 + MaxLive * sizeof(ulong), Allocator.Temp);
+            writer.WriteValueSafe((byte)Mathf.Min(live.Count, MaxLive));
+            foreach (ulong ball in live.Take(MaxLive)) writer.WriteValueSafe(ball);
+            registeredWith.SendNamedMessage(LiveMessage, clients, writer);
+        }
+
         private static void OnHello(ulong sender, FastBufferReader reader)
         {
             reader.ReadValueSafe(out byte version);
@@ -215,6 +243,7 @@ namespace Dodgeball
             }
             Listeners.Add(sender);
             SendState(new[] { sender });
+            SendLive(new[] { sender });
         }
 
         // ---- client ----
@@ -234,6 +263,17 @@ namespace Dodgeball
             state.Out = new ulong[count];
             for (int i = 0; i < count; i++) reader.ReadValueSafe(out state.Out[i]);
             Apply(state);
+        }
+
+        private static void OnLive(ulong sender, FastBufferReader reader)
+        {
+            reader.ReadValueSafe(out byte count);
+            live = new HashSet<ulong>();
+            for (int i = 0; i < count; i++)
+            {
+                reader.ReadValueSafe(out ulong ball);
+                live.Add(ball);
+            }
         }
 
         private static void OnEvent(ulong sender, FastBufferReader reader)

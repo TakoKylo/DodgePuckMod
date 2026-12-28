@@ -31,7 +31,7 @@ namespace Dodgeball
             var sphere = shape.AddComponent<SphereCollider>();
             sphere.radius = radius;
             sphere.sharedMaterial = rubber;
-            puck.gameObject.AddComponent<Flight>();
+            puck.gameObject.AddComponent<Flight>().LyingAt = FloorY + radius;
         }
 
         /// <summary>
