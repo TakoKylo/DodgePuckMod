@@ -229,8 +229,8 @@ namespace Dodgeball
                 if (Time.time < next || !(GameModes.Selected is DodgeballGameMode mode) || !mode.IsInitialized || Managers.Game.Phase != GamePhase.Play) continue;
                 next = Time.time + 1f / perSecond;
                 var standing = PlayerRegistry.GetPlayers().Where(p => p && p.PlayerBody && p.Phase == PlayerPhase.Play && !mode.IsOut(p)).ToList();
-                // Not one that is still on its way: that would go on being somebody else's shot as well.
-                var ball = PuckRegistry.GetPucks().Where(p => p && !p.IsReplay && !p.HasStickContact && !(p.TryGetComponent<Flight>(out var flight) && flight.IsLive(0f)))
+                // Not one that is still somebody's shot, even if it only just left their stick: it would go on being theirs as well.
+                var ball = PuckRegistry.GetPucks().Where(p => p && !p.IsReplay && !p.HasStickContact && !(p.TryGetComponent<Flight>(out var flight) && flight.IsSomebodys))
                     .OrderBy(p => p.Rigidbody.linearVelocity.sqrMagnitude).FirstOrDefault();
                 if (standing.Count == 0 || !ball) continue;
                 var target = One(standing);

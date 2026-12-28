@@ -172,6 +172,9 @@ namespace Dodgeball
             else wallAt = now;
         }
 
+        /// <summary>Whether it still is somebody's shot, in the air or only just leaving the stick.</summary>
+        public bool IsSomebodys => holds.Count > 0;
+
         /// <summary>Whether it could put someone out right now.</summary>
         public bool IsLive(float minimumSpeed)
         {
