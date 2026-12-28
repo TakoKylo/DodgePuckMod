@@ -9,6 +9,9 @@ namespace Dodgeball
     /// <summary>Materials and meshes. Every colour is in the vertices, so few materials are needed.</summary>
     internal static class Look
     {
+        /// <summary>The colour of the balls, for where only a dot stands for one.</summary>
+        public static readonly Color Rubber = new Color(0.8f, 0.24f, 0.2f);
+
         private static readonly Dictionary<string, Material> materials = new Dictionary<string, Material>();
 
         // By name: a net4.8 project can't compile against its assembly, which needs a newer .NET Standard.
@@ -21,7 +24,7 @@ namespace Dodgeball
         /// <summary>Lit by the game, and takes shadows.</summary>
         public static Material Lit => Get("lit", "Universal Render Pipeline/Particles/Lit", "Universal Render Pipeline/Particles/Unlit", "Sprites/Default");
 
-        /// <summary>See-through and unlit: trails, the net, the closing court.</summary>
+        /// <summary>See-through and unlit: trails, window panes, the closing court.</summary>
         public static Material Clear => Get("clear", "Sprites/Default", "Universal Render Pipeline/Particles/Unlit");
 
         /// <summary>Lit, with a picture from the mod's textures folder that the colours tint.</summary>

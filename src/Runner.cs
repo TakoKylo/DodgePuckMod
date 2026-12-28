@@ -12,6 +12,9 @@ namespace Dodgeball
 
         public static event Action Ticked;
 
+        /// <summary>At the end of the frame, once everything in it has moved.</summary>
+        public static event Action LateTicked;
+
         public static void Create()
         {
             if (instance) return;
@@ -23,6 +26,7 @@ namespace Dodgeball
         public static void Remove()
         {
             Ticked = null;
+            LateTicked = null;
             if (instance) Destroy(instance.gameObject);
             instance = null;
         }
@@ -38,8 +42,15 @@ namespace Dodgeball
         {
             // Only what was queued before this frame: an action may queue another.
             for (int left = queued.Count; left > 0; left--) Guard(queued.Dequeue());
-            if (Ticked == null) return;
-            foreach (Action tick in Ticked.GetInvocationList()) Guard(tick);
+            Tell(Ticked);
+        }
+
+        private void LateUpdate() => Tell(LateTicked);
+
+        private static void Tell(Action ticked)
+        {
+            if (ticked == null) return;
+            foreach (Action tick in ticked.GetInvocationList()) Guard(tick);
         }
 
         private static void Guard(Action action)

@@ -20,6 +20,15 @@ namespace Dodgeball
         RoundWon,
         RoundDrawn,
         SuddenDeath,
+        CrossedSideLine,
+        /// <summary>Sudden death: the second step, everything goes in to the circle.</summary>
+        SidesClosing,
+        /// <summary>Subject is out: Other tipped their shot into Other's own net.</summary>
+        TippedIn,
+        /// <summary>Sudden death, when only the centre circle is left.</summary>
+        LeftCircle,
+        /// <summary>Sudden death: the closing line went over Subject, not the other way round.</summary>
+        CaughtByZone,
     }
 
     /// <summary>Players are named by the network id of their Player object; 0 is nobody. Bots share a client id, so that won't do.</summary>
@@ -30,6 +39,10 @@ namespace Dodgeball
         public ulong Other;
         public PlayerTeam Team;
         public Vector3 Where;
+        /// <summary>For a hit: where on Subject, and what the ball had come off, Via being the player if it was one.</summary>
+        public BodyPart Part;
+        public Bounce Off;
+        public ulong Via;
     }
 
     /// <summary>What a client needs to draw the mode. Out lists each player in the order they come back.</summary>
@@ -38,6 +51,11 @@ namespace Dodgeball
         public bool Active;
         public Court Court;
         public ulong[] Out = Array.Empty<ulong>();
+        /// <summary>When sudden death started, on <see cref="Wire.Now"/>'s clock, or 0.</summary>
+        public double ClosingSince;
+
+        /// <summary>What is in play at this moment.</summary>
+        public Area AreaNow(bool suddenDeath) => Court.AreaAt(suddenDeath && ClosingSince > 0 ? (float)(Wire.Now - ClosingSince) : 0f);
     }
 
     /// <summary>
@@ -49,7 +67,7 @@ namespace Dodgeball
         private const string HelloMessage = "Dodgeball.Hello";
         private const string StateMessage = "Dodgeball.State";
         private const string EventMessage = "Dodgeball.Event";
-        private const byte Version = 1;
+        private const byte Version = 4;
         private const int MaxPlayers = 64;
 
         private static readonly HashSet<ulong> Listeners = new HashSet<ulong>();
@@ -63,6 +81,9 @@ namespace Dodgeball
 
         private static NetworkManager Net => NetworkManager.Singleton;
 
+        /// <summary>The server's time in seconds, which clients know as well.</summary>
+        public static double Now => Net ? Net.ServerTime.Time : 0;
+
         public static void Tick()
         {
             if (!Net || !Net.IsListening || Net.CustomMessagingManager == null)
@@ -74,12 +95,7 @@ namespace Dodgeball
             {
                 Reset();
                 registeredWith = Net.CustomMessagingManager;
-                if (Net.IsServer) registeredWith.RegisterNamedMessageHandler(HelloMessage, OnHello);
-                else
-                {
-                    registeredWith.RegisterNamedMessageHandler(StateMessage, OnState);
-                    registeredWith.RegisterNamedMessageHandler(EventMessage, OnEvent);
-                }
+                Listen();
             }
             if (!Net.IsServer && Net.IsConnectedClient && !saidHello)
             {
@@ -88,6 +104,24 @@ namespace Dodgeball
                 writer.WriteValueSafe(Version);
                 registeredWith.SendNamedMessage(HelloMessage, NetworkManager.ServerClientId, writer);
             }
+        }
+
+        private static void Listen()
+        {
+            if (Net.IsServer) registeredWith.RegisterNamedMessageHandler(HelloMessage, OnHello);
+            else
+            {
+                registeredWith.RegisterNamedMessageHandler(StateMessage, OnState);
+                registeredWith.RegisterNamedMessageHandler(EventMessage, OnEvent);
+            }
+        }
+
+        /// <summary>After another copy of the mod had the messages. The server answers a hello with the state.</summary>
+        public static void ListenAgain()
+        {
+            if (registeredWith == null || !Net || Net.CustomMessagingManager != registeredWith) return;
+            Listen();
+            saidHello = false;
         }
 
         public static void Shutdown()
@@ -134,6 +168,9 @@ namespace Dodgeball
             writer.WriteValueSafe(happening.Other);
             writer.WriteValueSafe((byte)happening.Team);
             writer.WriteValueSafe(happening.Where);
+            writer.WriteValueSafe((byte)happening.Part);
+            writer.WriteValueSafe((byte)happening.Off);
+            writer.WriteValueSafe(happening.Via);
             registeredWith.SendNamedMessage(EventMessage, clients, writer);
         }
 
@@ -152,13 +189,16 @@ namespace Dodgeball
         private static void SendState(IReadOnlyList<ulong> clients)
         {
             if (clients.Count == 0) return;
-            using var writer = new FastBufferWriter(32 + MaxPlayers * sizeof(ulong), Allocator.Temp);
+            using var writer = new FastBufferWriter(48 + MaxPlayers * sizeof(ulong), Allocator.Temp);
+            var court = State.Court;
             writer.WriteValueSafe(State.Active);
-            writer.WriteValueSafe(State.Court.BackLine);
-            writer.WriteValueSafe(State.Court.SuddenDeathBackLine);
-            writer.WriteValueSafe(State.Court.SuddenDeathSeconds);
-            writer.WriteValueSafe(State.Court.BallRadius);
-            writer.WriteValueSafe(State.Court.MinimumHitSpeed);
+            writer.WriteValueSafe(court.BackLine);
+            writer.WriteValueSafe(court.BallRadius);
+            writer.WriteValueSafe(court.MinimumHitSpeed);
+            writer.WriteValueSafe(court.DottedSeconds);
+            writer.WriteValueSafe(court.HoldSeconds);
+            writer.WriteValueSafe(court.CircleSeconds);
+            writer.WriteValueSafe(State.ClosingSince);
             byte count = (byte)Mathf.Min(State.Out.Length, MaxPlayers);
             writer.WriteValueSafe(count);
             for (int i = 0; i < count; i++) writer.WriteValueSafe(State.Out[i]);
@@ -184,10 +224,12 @@ namespace Dodgeball
             var state = new SharedState();
             reader.ReadValueSafe(out state.Active);
             reader.ReadValueSafe(out state.Court.BackLine);
-            reader.ReadValueSafe(out state.Court.SuddenDeathBackLine);
-            reader.ReadValueSafe(out state.Court.SuddenDeathSeconds);
             reader.ReadValueSafe(out state.Court.BallRadius);
             reader.ReadValueSafe(out state.Court.MinimumHitSpeed);
+            reader.ReadValueSafe(out state.Court.DottedSeconds);
+            reader.ReadValueSafe(out state.Court.HoldSeconds);
+            reader.ReadValueSafe(out state.Court.CircleSeconds);
+            reader.ReadValueSafe(out state.ClosingSince);
             reader.ReadValueSafe(out byte count);
             state.Out = new ulong[count];
             for (int i = 0; i < count; i++) reader.ReadValueSafe(out state.Out[i]);
@@ -202,8 +244,13 @@ namespace Dodgeball
             reader.ReadValueSafe(out happening.Other);
             reader.ReadValueSafe(out byte team);
             reader.ReadValueSafe(out happening.Where);
+            reader.ReadValueSafe(out byte part);
+            reader.ReadValueSafe(out byte off);
+            reader.ReadValueSafe(out happening.Via);
             happening.What = (Happening)what;
             happening.Team = (PlayerTeam)team;
+            happening.Part = (BodyPart)part;
+            happening.Off = (Bounce)off;
             Happened?.Invoke(happening);
         }
     }

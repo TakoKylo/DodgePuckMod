@@ -9,19 +9,18 @@ namespace Dodgeball
     internal static class CourtView
     {
         // Parts of the level the gym replaces. Everything else in it stays.
-        private static readonly string[] Replaced = { "Rink/rink", "Rink/Decals", "Hangar/hangar", "Hangar/Christmas Lights", "Hangar/Christmas Snow", "Banners" };
-        private const string Lamps = "Light Row";
+        private static readonly string[] Replaced = { "Rink/rink", "Rink/Decals", "Hangar/hangar", "Hangar/Christmas Lights", "Banners" };
+        private const string Lamps = "Light Row";    // ...except for these
 
         private static readonly List<Renderer> hidden = new List<Renderer>();
         private static readonly List<Object> owned = new List<Object>();
         private static GameObject gym;
-        private static Transform[] closing;
+        private static GameObject closing;
+        private static Mesh taken, edge;
         private static Court shown;
-        private static float secondsLeft;
-        private static int lastTick;
 
-        /// <summary>How far each team may go back at this moment.</summary>
-        public static float BackLineNow { get; private set; }
+        /// <summary>What is in play at this moment.</summary>
+        public static Area AreaNow { get; private set; } = new Court().AreaAt(0f);
 
         public static void Show(Level level, Court court)
         {
@@ -52,8 +51,9 @@ namespace Dodgeball
             LightEvenly(Look.Place(gym.transform, "Planks", Own(Gym.Planks(court).ToMesh("Dodgeball Planks")), Look.Picture("wood.jpg")));
             LightEvenly(Look.Place(gym.transform, "Lines", Own(Gym.Lines(court).ToMesh("Dodgeball Lines")), Look.Lit));
             LightEvenly(Look.Place(gym.transform, "Signs", Own(Gym.Signs(court).ToMesh("Dodgeball Signs")), Look.Picture("caution.jpg")));
+            Look.Place(gym.transform, "Window Panes", Own(Gym.WindowPanes().ToMesh("Dodgeball Window Panes")), Look.Clear);
             HangNets();
-            closing = new[] { ClosingLine(PlayerTeam.Blue), ClosingLine(PlayerTeam.Red) };
+            PrepareClosing();
             Log.Info($"gym up in {watch.ElapsedMilliseconds} ms, {hidden.Count} parts of the arena hidden");
         }
 
@@ -69,29 +69,18 @@ namespace Dodgeball
             owned.Clear();
         }
 
-        /// <summary>Moves the closing lines in sudden death.</summary>
+        /// <summary>Closes the court in during sudden death.</summary>
         public static void Tick()
         {
             if (!gym) return;
             var game = GlobalStateManager.GameState;
             bool on = game.Phase == GamePhase.Play && game.IsOvertime;
-            if (game.Tick != lastTick || !on)
-            {
-                lastTick = game.Tick;
-                secondsLeft = game.Tick;
-            }
-            // The clock only comes in whole seconds.
-            else secondsLeft = Mathf.Max(game.Tick - 1f, secondsLeft - Time.deltaTime);
-            float line = BackLineNow = shown.BackLineAt(on, secondsLeft);
-            for (int i = 0; i < closing.Length; i++)
-            {
-                var zone = closing[i];
-                if (zone.gameObject.activeSelf != on) zone.gameObject.SetActive(on);
-                if (!on) continue;
-                int side = i == 0 ? 1 : -1;
-                zone.localPosition = new Vector3(0f, 0f, side * line);
-                zone.GetChild(0).localScale = new Vector3(1f, 1f, side * Mathf.Max(0.01f, shown.BackLine - line));
-            }
+            var area = Wire.State.AreaNow(on);
+            bool moved = area.Side != AreaNow.Side || area.Back != AreaNow.Back;
+            AreaNow = area;
+            if (closing.activeSelf != on) closing.SetActive(on);
+            else if (!moved) return;
+            if (on) PaintClosing();
         }
 
         private static T Own<T>(T thing) where T : Object
@@ -134,7 +123,7 @@ namespace Dodgeball
             float height = Gym.NetTopY - Gym.SideWallY, length = 2f * Court.HalfLength;
             foreach (int side in new[] { 1, -1 })
             {
-                float x = side * (Court.HalfWidth + 0.13f);
+                float x = side * (Court.HalfWidth + Gym.NetBack);
                 var net = Own(new Mesh { name = "Dodgeball Net" });
                 net.vertices = new[]
                 {
@@ -152,22 +141,74 @@ namespace Dodgeball
 
         // ---- sudden death ----
 
-        /// <summary>A bright line, with the ground it has already taken shaded behind it.</summary>
-        private static Transform ClosingLine(PlayerTeam team)
+        private const float TakenY = 0.05f, LineY = 0.06f, LineWidth = 0.28f;
+        private static readonly Color LineColor = new Color(1f, 0.83f, 0.25f, 1f);
+
+        private static readonly List<Vector3> corners = new List<Vector3>();
+        private static readonly List<Color> colors = new List<Color>();
+        private static readonly List<int> triangles = new List<int>();
+
+        private static void PrepareClosing()
         {
-            var root = new GameObject("Closing Line " + team).transform;
-            root.SetParent(gym.transform, false);
-            const float y = 0.05f;
-            var taken = new Solid { Cell = 100f };
+            closing = new GameObject("Closing");
+            closing.transform.SetParent(gym.transform, false);
+            taken = Own(new Mesh { name = "Dodgeball Taken" });
+            edge = Own(new Mesh { name = "Dodgeball Edge" });
+            taken.MarkDynamic();
+            edge.MarkDynamic();
+            Look.Place(closing.transform, "Taken", taken, Look.Clear);
+            Look.Place(closing.transform, "Edge", edge, Look.Clear);
+            closing.SetActive(false);
+        }
+
+        /// <summary>A bright line around what is in play, and the ground it has already taken shaded in the colour of each half.</summary>
+        private static void PaintClosing()
+        {
+            Color blue = Shade(PlayerTeam.Blue), red = Shade(PlayerTeam.Red);
+            var now = AreaNow.Outline();
+            var before = shown.AreaAt(0f).Outline();
+            var beyond = AreaNow.Outline(LineWidth);
+
+            for (int i = 0; i + 1 < now.Count; i++) Strip(now, before, i, TakenY, now[i].y + now[i + 1].y > 0f ? blue : red);
+            Fill(taken);
+
+            for (int i = 0; i + 1 < now.Count; i++)
+            {
+                // The sides have none until they leave the walls.
+                bool wall = AreaNow.Side >= Court.HalfWidth && Mathf.Abs(now[i].x) >= Court.HalfWidth && now[i].x == now[i + 1].x;
+                if (!wall) Strip(now, beyond, i, LineY, LineColor);
+            }
+            Fill(edge);
+        }
+
+        private static void Strip(List<Vector2> inner, List<Vector2> outer, int i, float y, Color color)
+        {
+            int first = corners.Count;
+            foreach (var p in new[] { inner[i], outer[i], outer[i + 1], inner[i + 1] })
+            {
+                corners.Add(new Vector3(p.x, y, p.y));
+                colors.Add(color);
+            }
+            triangles.AddRange(new[] { first, first + 1, first + 2, first, first + 2, first + 3 });    // the material draws both sides
+        }
+
+        private static void Fill(Mesh mesh)
+        {
+            mesh.Clear();
+            mesh.SetVertices(corners);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateBounds();
+            corners.Clear();
+            colors.Clear();
+            triangles.Clear();
+        }
+
+        private static Color Shade(PlayerTeam team)
+        {
             var shade = PlayerUtils.GetTeamColor(team).linear;     // vertex colours are used as they are
             shade.a = 0.38f;
-            taken.Paint(shade, y, -Court.HalfWidth, 0f, Court.HalfWidth, 1f);
-            Look.Place(root, "Taken", Own(taken.ToMesh("Dodgeball Taken")), Look.Clear);
-            var line = new Solid { Cell = 100f };
-            line.Paint(new Color(1f, 0.83f, 0.25f, 1f), y + 0.01f, -Court.HalfWidth, -0.14f, Court.HalfWidth, 0.14f);
-            Look.Place(root, "Line", Own(line.ToMesh("Dodgeball Closing Line")), Look.Clear);
-            root.gameObject.SetActive(false);
-            return root;
+            return shade;
         }
     }
 }

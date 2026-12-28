@@ -19,9 +19,13 @@ namespace Dodgeball
             listener.Subscribe<LevelDespawned>(message => { level = null; Refresh(); });
             listener.Subscribe<PuckSpawned>(message => { if (dressed) Dress(message.Puck); });
             Wire.StateChanged += Refresh;
+            Wire.StateChanged += OutOnScoreboard.Refresh;
             Wire.Happened += OnHappened;
             Runner.Ticked += CourtView.Tick;
+            Runner.Ticked += CourtMap.Tick;
             Runner.Ticked += Hud.Tick;
+            Runner.LateTicked += TeamCamera.Tick;
+            Runner.Ticked += NoClock.Tick;
             level = Object.FindAnyObjectByType<Level>();
             Runner.Run(Sounds.Load());
         }
@@ -32,9 +36,14 @@ namespace Dodgeball
             listener.Dispose();
             listener = null;
             Wire.StateChanged -= Refresh;
+            Wire.StateChanged -= OutOnScoreboard.Refresh;
             Wire.Happened -= OnHappened;
             Undress();
+            TeamCamera.Stop();
+            CourtMap.Restore();
             Hud.Remove();
+            OutOnScoreboard.Restore();
+            NoClock.Restore();
             Sounds.Clean();
             BallView.Clean();
             Look.Clean();

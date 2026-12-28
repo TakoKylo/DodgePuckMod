@@ -6,7 +6,8 @@ namespace Dodgeball
     /// <summary>
     /// The model of the gym: a school sports hall around the playing area. Made like the game's own
     /// arena, from simple modelled parts in flat, slightly washed-out colours. The arena's bleachers,
-    /// crowd, lamps, speakers, scoreboards and goals stay, and everything here is placed around them.
+    /// crowd, lamps, speakers, scoreboards and goals stay, and so does the snow outside. Everything here is
+    /// placed around them.
     /// The floor's wood and markings are from the ice skin the first dodgeball servers used,
     /// "Ponce's Dodgeball Court".
     /// </summary>
@@ -25,8 +26,10 @@ namespace Dodgeball
         private const float PaintY = 0.036f;
         public const float SideWallY = 1.25f;
         public const float NetTopY = 3.6f;
+        public const float NetBack = 0.13f;     // from the face of the wall
         private const float GalleryY = 3.7f;
         private const float PadsY = 2f;
+        private const float SillY = 6.2f, HeadY = 9f, WindowGap = 1.1f;   // the windows, and the wall from each to the next column
 
         // Rows of the arena's lamps.
         private const float LampRowZ = 46.91f;
@@ -89,7 +92,7 @@ namespace Dodgeball
                 var color = side > 0 ? LineBlue : LineRed;
                 lines.Paint(color, y, -HalfWidth, side * court.BackLine - half, HalfWidth, side * court.BackLine + half);
                 const int dashes = 11;
-                float step = 2f * HalfWidth / dashes, z = side * court.BackLine / 2f;
+                float step = 2f * HalfWidth / dashes, z = side * court.DottedLine;
                 for (int i = 0; i < dashes; i++)
                 {
                     float x = -HalfWidth + (i + 0.5f) * step;
@@ -140,7 +143,7 @@ namespace Dodgeball
             return hall;
         }
 
-        /// <summary>The low padded wall along the length, with the net posts on it. The net itself is <see cref="Net"/>.</summary>
+        /// <summary>The low padded wall along the length, with the net posts on it. The net itself is hung by <see cref="CourtView"/>.</summary>
         private static void SideWall(Solid hall, int side)
         {
             float face = side * HalfWidth, back = side * (HalfWidth + 0.12f);
@@ -155,7 +158,7 @@ namespace Dodgeball
                 float z = -HalfLength + (i + 0.5f) * width;
                 hall.Pad(Team(z > 0f ? 1 : -1), new Vector3(back, 0.725f, z), inwards, width - 0.04f, 1.03f, 0.12f, 0.035f);
             }
-            float netX = side * (HalfWidth + 0.13f);
+            float netX = side * (HalfWidth + NetBack);
             for (int i = 0; i <= 16; i++)
             {
                 float z = -HalfLength + i * 2f * HalfLength / 16;
@@ -282,24 +285,42 @@ namespace Dodgeball
         {
             float wall = side * HallX, inner = wall - side * 0.03f;
             hall.Block(Slate, wall, 0f, -HallZ, wall + side * 0.2f, 4.2f, HallZ);
-            hall.Block(Cream, wall, 4.2f, -HallZ, wall + side * 0.2f, RoofY, HallZ);
+            hall.Block(Cream, wall, 4.2f, -HallZ, wall + side * 0.2f, SillY, HallZ);
+            hall.Block(Cream, wall, HeadY, -HallZ, wall + side * 0.2f, RoofY, HallZ);
+            // The wall between the windows, which are open: the glass in them is WindowPanes.
+            for (int i = 0; i < LampRows; i++)
+                hall.Block(Cream, wall, SillY, i == 0 ? -HallZ : LampZ(i) - WindowGap, wall + side * 0.2f, HeadY, i == LampRows - 1 ? HallZ : LampZ(i) + WindowGap);
             hall.Block(Mustard, wall, 4.1f, -HallZ, inner, 4.3f, HallZ);
             for (int i = 0; i < LampRows; i++)
             {
                 float z = LampZ(i);
                 hall.Block(Steel, wall, 0f, z - 0.2f, wall - side * 0.35f, 12f, z + 0.2f);
                 if (i == LampRows - 1) break;
-                float z0 = z + 1.1f, z1 = LampZ(i + 1) - 1.1f, sill = 7.4f, head = 10f;
-                hall.Block(Pane, wall, sill, z0, inner, head, z1);
-                hall.Block(Dark, wall, sill - 0.12f, z0 - 0.12f, wall - side * 0.12f, sill, z1 + 0.12f);
-                hall.Block(Dark, wall, head, z0 - 0.12f, wall - side * 0.12f, head + 0.12f, z1 + 0.12f);
+                float z0 = z + WindowGap, z1 = LampZ(i + 1) - WindowGap;
+                hall.Block(Dark, wall + side * 0.2f, SillY - 0.12f, z0 - 0.12f, wall - side * 0.12f, SillY, z1 + 0.12f);
+                hall.Block(Dark, wall + side * 0.2f, HeadY, z0 - 0.12f, wall - side * 0.12f, HeadY + 0.12f, z1 + 0.12f);
                 for (int m = 0; m <= 5; m++)
                 {
                     float u = z0 + m * (z1 - z0) / 5f;
-                    hall.Block(Dark, wall, sill, u - 0.05f, wall - side * 0.1f, head, u + 0.05f);
+                    hall.Block(Dark, wall + side * 0.05f, SillY, u - 0.05f, wall - side * 0.08f, HeadY, u + 0.05f);
                 }
-                hall.Block(Dark, wall, (sill + head) / 2f - 0.04f, z0, wall - side * 0.08f, (sill + head) / 2f + 0.04f, z1);
+                hall.Block(Dark, wall + side * 0.05f, (SillY + HeadY) / 2f - 0.04f, z0, wall - side * 0.06f, (SillY + HeadY) / 2f + 0.04f, z1);
             }
+        }
+
+        /// <summary>The glass in the windows, to be drawn see-through: it is snowing out there.</summary>
+        public static Solid WindowPanes()
+        {
+            var panes = new Solid { Cell = 100f };
+            var tint = new Color(Linear(Pane.r), Linear(Pane.g), Linear(Pane.b), 0.16f);
+            foreach (int side in new[] { 1, -1 })
+                for (int i = 0; i + 1 < LampRows; i++)
+                {
+                    float x = side * (HallX + 0.1f), z0 = LampZ(i) + WindowGap, z1 = LampZ(i + 1) - WindowGap;
+                    if (side < 0) (z0, z1) = (z1, z0);
+                    panes.Quad(tint, new Vector3(x, SillY, z1), new Vector3(x, SillY, z0), new Vector3(x, HeadY, z0), new Vector3(x, HeadY, z1));
+                }
+            return panes;
         }
 
         /// <summary>What stands on the floor outside the court. The bleachers take |z| under 32.</summary>

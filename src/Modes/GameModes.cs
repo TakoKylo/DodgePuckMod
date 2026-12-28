@@ -63,18 +63,29 @@ namespace Dodgeball
         {
             Ours.Remove(name);
             if (!Manager) return;
-            if (Current == name)
-            {
-                if (NetworkManager.Singleton && NetworkManager.Singleton.IsServer) Switch(Fallback);
-                else DeselectMethod.Invoke(Manager, null);
-            }
+            // There is nothing to switch to before a level is there. The mode must not stay selected then.
+            if (Current == name && !(NetworkManager.Singleton && Switch(Fallback))) DeselectMethod.Invoke(Manager, null);
             Map(Manager).Remove(name);
         }
 
-        /// <summary>The server may have picked its mode before this mod was loaded, and not found ours.</summary>
+        /// <summary>After another copy of the mod registered the same names.</summary>
+        public static void PutBack()
+        {
+            if (Manager) PutInto(Manager);
+        }
+
+        private static void PutInto(GameModeManager manager)
+        {
+            foreach (var mode in Ours) Map(manager)[mode.Key] = mode.Value;
+        }
+
+        /// <summary>
+        /// The server may have picked its mode before this mod was loaded, and not found ours. Or it found
+        /// that of another copy of the mod, which is off now and no longer on the list.
+        /// </summary>
         private static void SelectIfConfigured(string name)
         {
-            if (Selected != null || !NetworkManager.Singleton || !NetworkManager.Singleton.IsServer) return;
+            if (Current != null || !NetworkManager.Singleton || !NetworkManager.Singleton.IsServer) return;
             var server = Managers.Server;
             if (!server || server.ServerConfig?.gameMode != name) return;
             SelectMethod.Invoke(Manager, new object[] { name });
@@ -113,10 +124,7 @@ namespace Dodgeball
         [HarmonyPatch(typeof(GameModeManager), "RegisterGameModes")]
         private static class AddOurModes
         {
-            private static void Postfix(GameModeManager __instance)
-            {
-                foreach (var mode in Ours) Map(__instance)[mode.Key] = mode.Value;
-            }
+            private static void Postfix(GameModeManager __instance) => PutInto(__instance);
         }
     }
 }

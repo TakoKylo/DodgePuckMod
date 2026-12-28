@@ -7,31 +7,42 @@ namespace Dodgeball
 {
     /// <summary>
     /// What dodgeball adds to the screen: who is still standing (a dot per player under the scoreboard),
-    /// who hit whom (top right), and a card with the round news and what being out means for you.
+    /// who put whom out and how (top right), and a card with the round news and what being out means for
+    /// you. All of it is on the glass of the game's own toasts, and the news about players are toasts.
     /// </summary>
     internal static class Hud
     {
-        private const float FeedSeconds = 6f;
-        private const float NewsSeconds = 3f;
+        private const float FeedSeconds = 6f, NewsSeconds = 3f, OutSeconds = 3f;
         private const int FeedLines = 6;
-        private const float WarningDistance = 1.5f;
+        private const float FeedTop = 170f;         // below the dots
+        private const float FeedMargin = 24f, FeedWidth = 380f, FeedHeight = 180f;
+        private const float WarningDistance = 1.5f, WarningInCircle = 0.8f;
+        private const int FeedSize = 13, HowSize = 11, TitleSize = 15, DetailSize = 12;
+        private const int LongestName = 16;
+        private const float DotSize = 9f, DotGap = 2f;
 
-        private static readonly Color Panel = new Color(0.07f, 0.08f, 0.1f, 0.78f);
-        private static readonly Color Rubber = new Color(0.8f, 0.24f, 0.2f);
         private static readonly Color Warning = new Color(1f, 0.83f, 0.3f);
+        private static readonly Color Quiet = new Color(0.85f, 0.86f, 0.88f);
 
-        private static VisualElement root, blueDots, redDots, feed, card;
-        private static Label title, detail;
+        private static VisualElement root, blueDots, redDots, dots, feed, card, cardGlass;
+        private static readonly List<Toast> lines = new List<Toast>();
+        private static Label title, detail, hint;
         private static string dotsShown;
+        private static float feedRight;
 
         private static string news, newsDetail;
         private static Color newsColor;
+        private static ToastTone newsTone;
         private static float newsUntil;
+
+        // How you went out yourself.
+        private static string howOut;
+        private static float outUntil;
 
         public static void Tick()
         {
             var screen = Managers.UI ? Managers.UI.RootVisualElement : null;
-            if (screen == null) return;
+            if (screen == null || !Glass.Ready) return;
             // The game rebuilds its interface now and then.
             if (root == null || root.parent != screen)
             {
@@ -44,13 +55,17 @@ namespace Dodgeball
             if (!on) return;
             ShowDots();
             ShowCard();
+            PlaceFeed();
         }
 
         public static void Remove()
         {
+            foreach (var line in lines) line.Dispose();
+            lines.Clear();
             root?.RemoveFromHierarchy();
             root = null;
             dotsShown = null;
+            newsUntil = outUntil = 0f;
         }
 
         // ---- news ----
@@ -60,59 +75,110 @@ namespace Dodgeball
             if (root == null) return;
             var subject = Find(happening.Subject);
             var other = Find(happening.Other);
+            string how = Words.How(happening), via = happening.Off == Bounce.Player ? " " + NameOf(Find(happening.Via)) : "";
             switch (happening.What)
             {
                 case Happening.Hit:
-                    AddLine(NameOf(other), NameOf(subject), ball: true);
+                    AddLine(ToneFor(subject), NameOf(other), NameOf(subject), how.ToUpper() + via);
+                    Mine(subject, $"{Capital(how)}{via} by {NameOf(other)}");
+                    break;
+                case Happening.TippedIn:
+                    AddLine(ToneFor(subject), NameOf(other), NameOf(subject), how.ToUpper());
+                    Mine(subject, NameOf(other) + " tipped your shot into their own net");
                     break;
                 case Happening.CrossedCentre:
-                    AddLine(NameOf(subject), "crossed the centre line");
-                    break;
                 case Happening.CrossedBackLine:
-                    AddLine(NameOf(subject), "crossed the back line");
+                case Happening.CrossedSideLine:
+                case Happening.LeftCircle:
+                case Happening.CaughtByZone:
+                    AddLine(ToneFor(subject), NameOf(subject), null, how.ToUpper());
+                    Mine(subject, Capital(how));
                     break;
                 case Happening.Revived:
-                    AddLine(NameOf(subject), other ? "is back in, thanks to " + NameOf(other) : "is back in");
+                    AddLine(ToastTone.Success, NameOf(subject), null, other ? "BACK IN, GOAL BY " + NameOf(other) : "BACK IN");
+                    if (!subject || subject != PlayerRegistry.LocalPlayer) break;
+                    outUntil = 0f;
+                    Tell("YOU'RE BACK IN", "Nobody can put you out for a moment.", Color.white, ToastTone.Success);
                     break;
                 case Happening.RoundWon:
-                    Tell(happening.Team == PlayerTeam.Blue ? "BLUE WINS THE ROUND" : "RED WINS THE ROUND", null, PlayerUtils.GetTeamColor(happening.Team));
+                    Tell(happening.Team == PlayerTeam.Blue ? "BLUE WINS THE ROUND" : "RED WINS THE ROUND", null, PlayerUtils.GetTeamColor(happening.Team), ToastTone.Success);
                     break;
                 case Happening.RoundDrawn:
-                    Tell("ROUND DRAWN", "Nobody gets the point.", Color.white);
+                    Tell("ROUND DRAWN", "Nobody gets the point.", Color.white, ToastTone.Info);
                     break;
                 case Happening.SuddenDeath:
-                    Tell("SUDDEN DEATH", "No more revivals, and the back lines are closing in.", Warning);
+                    Tell("SUDDEN DEATH", "No more revivals. The back lines close in to the dotted lines.", Warning, ToastTone.Warning);
+                    break;
+                case Happening.SidesClosing:
+                    Tell("IT ALL CLOSES IN", "Get to the centre circle.", Warning, ToastTone.Warning);
                     break;
             }
         }
 
-        private static void Tell(string text, string more, Color color)
+        private static void Mine(Player subject, string how)
+        {
+            if (!subject || subject != PlayerRegistry.LocalPlayer) return;
+            howOut = how + ".";
+            outUntil = Time.unscaledTime + OutSeconds;
+        }
+
+        private static void Tell(string text, string more, Color color, ToastTone tone)
         {
             news = text;
             newsDetail = more;
             newsColor = color;
+            newsTone = tone;
             newsUntil = Time.unscaledTime + NewsSeconds;
         }
 
-        private static void AddLine(string first, string second, bool ball = false)
+        /// <summary>One toast: who did it to whom, with the ball in between, or only who it happened to. Then how, in smaller letters.</summary>
+        private static void AddLine(ToastTone tone, string first, string second, string how)
         {
-            var line = Row();
-            line.style.backgroundColor = Panel;
-            line.style.marginBottom = 4;
-            Pad(line, 5, 12);
-            Round(line, 4);
-            line.Add(Text(first, 18));
-            if (ball)
+            var toast = Glass.Toast(first, tone, FeedSize, out var panel);
+            if (second != null)
             {
-                var dot = Dot(14, Rubber, true);
-                dot.style.marginLeft = dot.style.marginRight = 9;
-                line.Add(dot);
+                var dot = Dot(DotSize, Look.Rubber, true);
+                dot.style.marginLeft = dot.style.marginRight = 7;
+                panel.Add(dot);
+                panel.Add(Glass.Label(panel, second, FeedSize));
             }
-            else second = " " + second;
-            line.Add(Text(second, 18));
-            feed.Add(line);
-            while (feed.childCount > FeedLines) feed.RemoveAt(0);
-            line.schedule.Execute(line.RemoveFromHierarchy).StartingIn((long)(FeedSeconds * 1000f));
+            var words = Glass.Label(panel, how, HowSize);
+            words.style.marginLeft = 9;
+            words.style.color = Quiet;
+            panel.Add(words);
+
+            IgnoreMouse(toast.VisualElement);
+            feed.Add(toast.VisualElement);
+            lines.Add(toast);
+            while (lines.Count > FeedLines) Drop(lines[0]);
+            root.schedule.Execute(() => Drop(toast)).StartingIn((long)(FeedSeconds * 1000f));
+        }
+
+        private static void Drop(Toast toast)
+        {
+            if (lines.Remove(toast)) Glass.Exit(toast);
+        }
+
+        /// <summary>Bad news is only bad for one team.</summary>
+        private static ToastTone ToneFor(Player loser)
+        {
+            var me = PlayerRegistry.LocalPlayer;
+            if (!me || !loser || !PlayerUtils.IsPlayingTeam(me.Team)) return ToastTone.Info;
+            return loser == me ? ToastTone.Error : loser.Team == me.Team ? ToastTone.Warning : ToastTone.Success;
+        }
+
+        /// <summary>The minimap can be in the same corner. Then the feed goes to the left of it.</summary>
+        private static void PlaceFeed()
+        {
+            float right = FeedMargin, width = root.layout.width;
+            if (CourtMap.OnScreen is Rect there)
+            {
+                var map = root.WorldToLocal(there);
+                if (map.xMax > width - FeedMargin - FeedWidth && map.yMin < FeedTop + FeedHeight && map.yMax > FeedTop) right = Mathf.Max(right, width - map.xMin + 12f);
+            }
+            if (right == feedRight) return;
+            feedRight = right;
+            feed.style.right = right;
         }
 
         // ---- who is standing ----
@@ -120,15 +186,17 @@ namespace Dodgeball
         private static void ShowDots()
         {
             bool playing = GameplayUtils.IsGameInProgress(GlobalStateManager.GameState.Phase);
-            Show(blueDots.parent, playing);
+            Show(dots, playing);
             if (!playing) return;
             var blue = Standing(PlayerTeam.Blue);
             var red = Standing(PlayerTeam.Red);
             string now = $"{blue.standing}/{blue.all} {red.standing}/{red.all}";
             if (now == dotsShown) return;
             dotsShown = now;
-            Fill(blueDots, PlayerTeam.Blue, blue.standing, blue.all, true);
-            Fill(redDots, PlayerTeam.Red, red.standing, red.all, false);
+            // Both halves as wide as the larger team, so that the gap between them is the middle of the screen.
+            float wide = Mathf.Max(1, blue.all, red.all) * (DotSize + 2f * DotGap);
+            Fill(blueDots, PlayerTeam.Blue, blue.standing, blue.all, wide, true);
+            Fill(redDots, PlayerTeam.Red, red.standing, red.all, wide, false);
         }
 
         private static (int standing, int all) Standing(PlayerTeam team)
@@ -145,13 +213,14 @@ namespace Dodgeball
         }
 
         /// <summary>The first to go are the dots furthest from the middle.</summary>
-        private static void Fill(VisualElement row, PlayerTeam team, int standing, int all, bool fromTheRight)
+        private static void Fill(VisualElement row, PlayerTeam team, int standing, int all, float wide, bool fromTheRight)
         {
             row.Clear();
+            row.style.width = wide;
             for (int i = 0; i < all; i++)
             {
-                var dot = Dot(16, PlayerUtils.GetTeamColor(team), fromTheRight ? all - 1 - i < standing : i < standing);
-                dot.style.marginLeft = dot.style.marginRight = 3;
+                var dot = Dot(DotSize, PlayerUtils.GetTeamColor(team), fromTheRight ? all - 1 - i < standing : i < standing);
+                dot.style.marginLeft = dot.style.marginRight = DotGap;
                 row.Add(dot);
             }
         }
@@ -162,50 +231,50 @@ namespace Dodgeball
         {
             var me = PlayerRegistry.LocalPlayer;
             var game = GlobalStateManager.GameState;
-            string head = null, body = null;
-            var color = Color.white;
-            if (Time.unscaledTime < newsUntil)
+            bool plays = me && PlayerUtils.IsPlayingTeam(me.Team), round = plays && game.Phase == GamePhase.Play;
+            int place = round ? Teammates(me.Team).IndexOf(me.NetworkObjectId) : -1;
+            // A line you are about to cross can't wait for the news.
+            string line = round && place < 0 && me.PlayerBody ? LineAhead(me) : null;
+
+            if (place >= 0 && Time.unscaledTime < outUntil) Fill("YOU'RE OUT", Color.white, ToastTone.Error, howOut);
+            else if (line != null) Fill(line, Warning, ToastTone.Warning, "Cross it and you're out.");
+            else if (Time.unscaledTime < newsUntil) Fill(news, newsColor, newsTone, newsDetail ?? $"{game.BlueScore} - {game.RedScore}");
+            else if (place >= 0)
             {
-                head = news;
-                body = newsDetail ?? $"{game.BlueScore} - {game.RedScore}";
-                color = newsColor;
+                var watched = TeamCamera.Watching;
+                Fill(watched ? "WATCHING " + PlayerUtils.WrapInTeamColor(PlayerUtils.GetDisplayName(watched).ToUpper(), watched.Team) : "YOU'RE OUT", Color.white, ToastTone.Error,
+                    game.IsOvertime ? "You're back next round."
+                        : place == 0 ? "You're next. One goal by your team brings you back."
+                        : $"You're {Ordinal(place + 1)} in line. Every goal by your team brings one player back.",
+                    TeamCamera.Choices > 1 ? "LEFT CLICK: NEXT PLAYER    RIGHT CLICK: PREVIOUS" : null);
             }
-            if (me && PlayerUtils.IsPlayingTeam(me.Team))
-            {
-                if (head == null && game.Phase == GamePhase.FaceOff && game.Period <= 1)
-                {
-                    head = "DODGEBALL";
-                    body = "Hit them with a ball. Stay between the centre line and your back line.";
-                }
-                else if (game.Phase == GamePhase.Play)
-                {
-                    int place = Teammates(me.Team).IndexOf(me.NetworkObjectId);
-                    if (place >= 0)
-                    {
-                        head = "YOU'RE OUT";
-                        body = game.IsOvertime ? "You're back next round."
-                            : place == 0 ? "You're next. One goal by your team brings you back."
-                            : $"{Ordinal(place + 1)} in line. Every goal by your team brings one player back.";
-                    }
-                    else if (me.PlayerBody)
-                    {
-                        // This can't wait for the news.
-                        float depth = me.PlayerBody.transform.position.z * Court.Side(me.Team);
-                        string line = depth < WarningDistance ? "CENTRE LINE" : depth > CourtView.BackLineNow - WarningDistance ? "BACK LINE" : null;
-                        if (line != null)
-                        {
-                            head = line;
-                            body = "Cross it and you're out.";
-                            color = Warning;
-                        }
-                    }
-                }
-            }
-            Show(card, head != null);
-            if (head == null) return;
+            else if (plays && game.Phase == GamePhase.FaceOff && game.Period <= 1)
+                Fill("DODGEBALL", Color.white, ToastTone.Info, "Hit them with a ball. Stay between the centre line and your back line.");
+            else Show(card, false);
+        }
+
+        private static void Fill(string head, Color color, ToastTone tone, string body, string more = null)
+        {
+            Show(card, true);
+            Glass.SetTone(cardGlass, tone);
             title.text = head;
             title.style.color = color;
             detail.text = body;
+            Show(hint, more != null);
+            if (more != null) hint.text = more;
+        }
+
+        /// <summary>The line you are close to crossing, if there is one.</summary>
+        private static string LineAhead(Player me)
+        {
+            var at = me.PlayerBody.transform.position;
+            var area = CourtView.AreaNow;
+            float near = area.IsCircle ? WarningInCircle : WarningDistance;
+            if (at.z * Court.Side(me.Team) < near) return "CENTRE LINE";
+            var way = area.Outwards(at);
+            bool wall = area.Side >= Court.HalfWidth && way.z == 0f;
+            if (wall || area.Outside(at) < -near) return null;
+            return area.IsCircle ? "EDGE OF THE CIRCLE" : Mathf.Abs(way.z) >= Mathf.Abs(way.x) ? "BACK LINE" : "SIDE LINE";
         }
 
         private static List<ulong> Teammates(PlayerTeam team) => Wire.State.Out.Where(id => Find(id) is Player player && player && player.Team == team).ToList();
@@ -217,7 +286,16 @@ namespace Dodgeball
         }
 
         private static Player Find(ulong id) => id == 0 ? null : PlayerRegistry.GetPlayers().FirstOrDefault(p => p.NetworkObjectId == id);
-        private static string NameOf(Player player) => player ? PlayerUtils.WrapInTeamColor(PlayerUtils.GetDisplayName(player), player.Team) : "Someone";
+        private static string Capital(string text) => char.ToUpper(text[0]) + text.Substring(1);
+
+        /// <summary>Without the number, unless the name is hidden and that is all there is to tell them apart.</summary>
+        private static string NameOf(Player player)
+        {
+            if (!player) return "SOMEONE";
+            string name = PlayerUtils.IsIdentityHidden(player.SteamId) ? PlayerUtils.GetDisplayName(player) : player.Username;
+            if (name.Length > LongestName) name = name.Substring(0, char.IsHighSurrogate(name[LongestName - 3]) ? LongestName - 4 : LongestName - 2).TrimEnd() + "..";
+            return PlayerUtils.WrapInTeamColor(name.ToUpper(), player.Team);
+        }
 
         // ---- building it ----
 
@@ -226,48 +304,59 @@ namespace Dodgeball
             root = new VisualElement { name = "Dodgeball" };
             Stretch(root);
 
-            var dots = Row();
-            dots.style.position = Position.Absolute;
-            dots.style.top = 122;
-            dots.style.left = dots.style.right = 0;
-            dots.style.justifyContent = Justify.Center;
+            dots = Centred(root);
+            dots.style.top = 118;
+            var glass = Glass.Panel(out var outer, 4, 8);
+            glass.style.borderLeftWidth = 0;    // a stripe on one side only would push the rest over
             blueDots = Row();
             redDots = Row();
-            blueDots.style.marginRight = redDots.style.marginLeft = 14;
-            // Equal halves, so the gap stays in the middle however many there are.
-            foreach (var half in new[] { blueDots, redDots }) half.style.width = Length.Percent(40);
+            blueDots.style.marginRight = redDots.style.marginLeft = 6;
             blueDots.style.justifyContent = Justify.FlexEnd;
-            dots.Add(blueDots);
-            dots.Add(redDots);
-            root.Add(dots);
+            var both = Row();
+            both.Add(blueDots);
+            both.Add(redDots);
+            glass.Add(both);
+            dots.Add(outer);
 
             feed = new VisualElement();
             feed.style.position = Position.Absolute;
-            feed.style.top = 160;       // below the dots, which a long line would reach on a narrow screen
-            feed.style.right = 24;
+            feed.style.top = FeedTop;
+            feed.style.right = feedRight = FeedMargin;
             feed.style.alignItems = Align.FlexEnd;
             root.Add(feed);
 
-            var bottom = Row();
-            bottom.style.position = Position.Absolute;
-            bottom.style.bottom = Length.Percent(17);
-            bottom.style.left = bottom.style.right = 0;
-            bottom.style.justifyContent = Justify.Center;
-            card = new VisualElement();
-            card.style.backgroundColor = Panel;
-            card.style.alignItems = Align.Center;
-            Pad(card, 10, 24);
-            Round(card, 6);
-            title = Text("", 26);
-            detail = Text("", 17);
-            detail.style.color = new Color(0.85f, 0.86f, 0.88f);
-            detail.style.unityFontStyleAndWeight = FontStyle.Normal;
-            card.Add(title);
-            card.Add(detail);
-            bottom.Add(card);
-            root.Add(bottom);
+            card = Centred(root);
+            card.style.bottom = Length.Percent(17);
+            cardGlass = Glass.Panel(out outer, 5, 12);
+            cardGlass.style.flexDirection = FlexDirection.Column;
+            cardGlass.style.alignItems = Align.Center;
+            title = Text(cardGlass, TitleSize);
+            detail = Text(cardGlass, DetailSize);
+            detail.style.color = Quiet;
+            hint = Text(cardGlass, HowSize);
+            hint.style.color = Quiet;
+            hint.style.opacity = 0.75f;
+            hint.style.marginTop = 4;
+            card.Add(outer);
 
-            foreach (var element in root.Query<VisualElement>().ToList()) element.pickingMode = PickingMode.Ignore;
+            IgnoreMouse(root);
+        }
+
+        private static void IgnoreMouse(VisualElement part)
+        {
+            part.pickingMode = PickingMode.Ignore;
+            foreach (var element in part.Query<VisualElement>().ToList()) element.pickingMode = PickingMode.Ignore;
+        }
+
+        /// <summary>A row across the whole screen with its content in the middle.</summary>
+        private static VisualElement Centred(VisualElement parent)
+        {
+            var row = Row();
+            row.style.position = Position.Absolute;
+            row.style.left = row.style.right = 0;
+            row.style.justifyContent = Justify.Center;
+            parent.Add(row);
+            return row;
         }
 
         private static void Show(VisualElement element, bool on) => element.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
@@ -280,15 +369,10 @@ namespace Dodgeball
             return row;
         }
 
-        private static Label Text(string text, int size)
+        private static Label Text(VisualElement panel, int size)
         {
-            var label = new Label(text) { enableRichText = true, pickingMode = PickingMode.Ignore };
-            label.style.fontSize = size;
-            label.style.color = Color.white;
-            label.style.unityFontStyleAndWeight = FontStyle.Bold;
-            label.style.whiteSpace = WhiteSpace.NoWrap;
-            Pad(label, 0, 0);
-            label.style.marginLeft = label.style.marginRight = label.style.marginTop = label.style.marginBottom = 0;
+            var label = Glass.Label(panel, "", size);
+            panel.Add(label);
             return label;
         }
 
@@ -300,14 +384,8 @@ namespace Dodgeball
             dot.style.backgroundColor = filled ? color : new Color(0f, 0f, 0f, 0.45f);
             var edge = filled ? new Color(1f, 1f, 1f, 0.85f) : new Color(color.r, color.g, color.b, 0.7f);
             dot.style.borderTopColor = dot.style.borderBottomColor = dot.style.borderLeftColor = dot.style.borderRightColor = edge;
-            dot.style.borderTopWidth = dot.style.borderBottomWidth = dot.style.borderLeftWidth = dot.style.borderRightWidth = 2;
+            dot.style.borderTopWidth = dot.style.borderBottomWidth = dot.style.borderLeftWidth = dot.style.borderRightWidth = 1;
             return dot;
-        }
-
-        private static void Pad(VisualElement element, float vertical, float horizontal)
-        {
-            element.style.paddingTop = element.style.paddingBottom = vertical;
-            element.style.paddingLeft = element.style.paddingRight = horizontal;
         }
 
         private static void Round(VisualElement element, float radius) =>

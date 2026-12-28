@@ -29,9 +29,15 @@ namespace Dodgeball
             ["dodge"] = "mode, phase, score, who is out, back line, every player and ball",
             ["style"] = "[name filter] meshes (vertices, triangles) and material values of the arena",
             ["throw"] = "x y z vx vy vz: a ball thrown by the player from there, at that velocity",
+            ["touch"] = "the player gets a stick on the fastest ball",
+            ["lines"] = "the clock and where the lines are",
+            ["rest"] = "watches the balls for a second and says how much each moves",
             ["layers"] = "the layers that matter here, what they collide with, and a skater's mass properties",
             ["claim"] = "position name: the player asks for that position on their team, as the position screen does",
             ["corner"] = "distance to the boards from the centre, every 5 degrees",
+            ["watch"] = "the player, a bot that is out, gets the camera a person would",
+            ["safe"] = "where the player would come back in now, and what is near it",
+            ["outline"] = "[mesh name] corners of one of the rink's meshes in the +x +z quarter, and its heights",
         };
 
         public static void RunDebug(Player player, string name, string[] args)
@@ -47,9 +53,22 @@ namespace Dodgeball
                 case "dodge": DumpGame(); break;
                 case "style": DumpStyle(args.Length > 0 ? args[0] : "Level"); break;
                 case "throw": Throw(player, args.Select(a => float.Parse(a, CultureInfo.InvariantCulture)).ToArray()); break;
+                case "touch":
+                    var fastest = PuckRegistry.GetPucks().OrderByDescending(p => p.Rigidbody.linearVelocity.magnitude).First();
+                    Log.Info($"touched a ball at {fastest.transform.position} doing {fastest.VelocityBeforeCollisions.magnitude:F1}");
+                    EventManager.Trigger(new PuckTouched(fastest, player, true));
+                    break;
+                case "lines":
+                    if (GameModes.Selected is DodgeballGameMode running && running.IsInitialized)
+                        Log.Info($"{Managers.Game.Phase} overtime={Managers.Game.IsOvertime} left={Managers.Game.SecondsUntilPhaseExpires:F2} ticking={Managers.Game.IsTicking} back={running.AreaNow.Back:F2} side={running.AreaNow.Side:F2} corner={running.AreaNow.Corner:F2} circle={running.AreaNow.IsCircle} standing={running.Standing(PlayerTeam.Blue)}-{running.Standing(PlayerTeam.Red)}");
+                    break;
+                case "rest": Runner.Run(WatchBalls()); break;
                 case "layers": DumpLayers(player); break;
                 case "claim": EventManager.Trigger(new PlayerPositionClaimRequested(player, PlayerRegistry.GetPlayerPosition(player.Team, args[0]))); break;
                 case "corner": DumpBoards(); break;
+                case "watch": player.Server_SetGameState(PlayerPhase.Spectate); break;
+                case "safe": DumpSafePlace(player); break;
+                case "outline": DumpOutline(args.Length > 0 ? args[0] : "Collider Barrier"); break;
                 default: Log.Warn("unknown debug action " + name); break;
             }
         }
@@ -77,7 +96,7 @@ namespace Dodgeball
                         .Append(' ').Append(Describe(renderer.bounds));
                 if (collider)
                     line.Append(" | ").Append(collider.GetType().Name).Append(collider.enabled ? "" : " (off)")
-                        .Append(collider.isTrigger ? " trigger" : "").Append(' ').Append(Describe(collider.bounds));
+                        .Append(collider.isTrigger ? " trigger" : "").Append(' ').Append(Describe(collider.bounds)).Append(' ').Append(DescribeTouch(collider));
                 if (light) line.Append(" | Light ").Append(light.type).Append(" i=").Append(light.intensity).Append(" pos=").Append(light.transform.position).Append(" range=").Append(light.range).Append(" baked=").Append(light.bakingOutput.lightmapBakeType).Append(" shadows=").Append(light.shadows);
                 Log.Info(line.ToString());
             }
@@ -119,16 +138,55 @@ namespace Dodgeball
             var mode = GameModes.Selected as DodgeballGameMode;
             Log.Info($"mode={GameModes.Current} phase={game.Phase} tick={game.Tick} round={game.Period} score={game.BlueScore}-{game.RedScore} overtime={game.IsOvertime} balls={PuckRegistry.GetPucks().Count}" + tag);
             if (mode == null || !mode.IsInitialized) return;
-            Log.Info($"standing blue={mode.Standing(PlayerTeam.Blue)} red={mode.Standing(PlayerTeam.Red)} backLine={mode.BackLineNow:F1} "
+            Log.Info($"standing blue={mode.Standing(PlayerTeam.Blue)} red={mode.Standing(PlayerTeam.Red)} backLine={mode.AreaNow.Back:F1} sideLine={mode.AreaNow.Side:F1} "
                 + $"waiting blue=[{string.Join(",", mode.WaitingFor(PlayerTeam.Blue).Select(p => p.OwnerClientId))}] red=[{string.Join(",", mode.WaitingFor(PlayerTeam.Red).Select(p => p.OwnerClientId))}]" + tag);
             foreach (var p in PlayerRegistry.GetPlayers())
             {
                 var body = p.PlayerBody;
-                Log.Info($"player {p.OwnerClientId} {p.Team} {p.Role} {p.Phase} g={p.Goals} a={p.Assists}" + (!body ? " (no body)" :
-                    $" pos={body.transform.position} speed={body.Rigidbody.linearVelocity.magnitude:F1} up={body.Upwardness:F2} slipped={body.HasSlipped} fallen={body.HasFallen} balance={body.KeepUpright.Balance:F2} grounded={body.IsGrounded} out={mode.IsOut(p)}") + tag);
+                Log.Info($"player {p.OwnerClientId} {p.Team} {p.Role} {p.Phase} g={p.Goals} a={p.Assists} out={mode.IsOut(p)}" + (!body ? " (no body)" :
+                    $" pos={body.transform.position} speed={body.Rigidbody.linearVelocity.magnitude:F1} up={body.Upwardness:F2} slipped={body.HasSlipped} fallen={body.HasFallen} balance={body.KeepUpright.Balance:F2} grounded={body.IsGrounded}")
+                    + (p.SpectatorCamera ? $" camera={p.SpectatorCamera.transform.position} looking={p.SpectatorCamera.transform.forward}" : "") + tag);
             }
             foreach (var puck in PuckRegistry.GetPucks())
                 Log.Info($"ball {puck.NetworkObjectId} pos={puck.transform.position} speed={puck.Rigidbody.linearVelocity.magnitude:F1}" + tag);
+        }
+
+        private static void DumpSafePlace(Player player)
+        {
+            if (!(GameModes.Selected is DodgeballGameMode mode) || !player.PlayerPosition) return;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var at = SafePlace.Find(player, player.PlayerPosition.transform.position, mode.AreaNow);
+            double ms = watch.Elapsed.TotalMilliseconds;
+            float To(Vector3 other) => Vector3.ProjectOnPlane(other - at, Vector3.up).magnitude;
+            var others = PlayerRegistry.GetPlayers().Where(p => p != player && p.PlayerBody).ToList();
+            var foes = others.Where(p => p.Team != player.Team).ToList();
+            Log.Info($"safe at {at} start={player.PlayerPosition.transform.position} outside={mode.AreaNow.Outside(at):F1} body={(others.Count > 0 ? others.Min(p => To(p.PlayerBody.transform.position)) : 99f):F1} "
+                + $"foe={(foes.Count > 0 ? foes.Min(p => To(p.PlayerBody.transform.position)) : 99f):F1} ball={PuckRegistry.GetPucks().Select(p => To(p.transform.position)).DefaultIfEmpty(99f).Min():F1} took={ms:F2}ms #{++dumps}");
+        }
+
+        private static System.Collections.IEnumerator WatchBalls()
+        {
+            var balls = PuckRegistry.GetPucks().ToList();
+            var low = balls.Select(b => b.transform.position).ToArray();
+            var high = low.ToArray();
+            var up = new float[balls.Count];
+            var spin = new float[balls.Count];
+            int steps = 0;
+            for (float until = Time.time + 1f; Time.time < until; steps++)
+            {
+                yield return new WaitForFixedUpdate();
+                for (int i = 0; i < balls.Count; i++)
+                {
+                    if (!balls[i]) continue;
+                    low[i] = Vector3.Min(low[i], balls[i].transform.position);
+                    high[i] = Vector3.Max(high[i], balls[i].transform.position);
+                    up[i] = Mathf.Max(up[i], Mathf.Abs(balls[i].Rigidbody.linearVelocity.y));
+                    spin[i] = Mathf.Max(spin[i], balls[i].Rigidbody.angularVelocity.magnitude);
+                }
+            }
+            Log.Info($"watched {steps} steps, bounce threshold {Physics.bounceThreshold}, sleep threshold {Physics.sleepThreshold}, contact offset {Physics.defaultContactOffset}, gravity {Physics.gravity.y}");
+            for (int i = 0; i < balls.Count; i++)
+                if (balls[i]) Log.Info($"ball {i} moved {((high[i] - low[i]) * 1000f).ToString("F1")} mm, lowest {low[i].y:F4}, up to {up[i]:F3} m/s up or down, spin {spin[i]:F2}, asleep={balls[i].Rigidbody.IsSleeping()} grounded={balls[i].IsGrounded}");
         }
 
         private static void Throw(Player player, float[] v)
@@ -163,6 +221,16 @@ namespace Dodgeball
             }
         }
 
+        private static void DumpOutline(string name)
+        {
+            var part = Object.FindAnyObjectByType<Level>().transform.Find("Rink/rink/" + name);
+            var points = part.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => part.TransformPoint(v)).ToList();
+            Log.Info($"{name} heights: " + string.Join(" ", points.Select(p => p.y.ToString("F3")).Distinct().OrderBy(y => y)));
+            foreach (var p in points.Where(p => p.x >= -0.01f && p.z >= -0.01f).Select(p => $"{p.x:F3} {p.z:F3}").Distinct()
+                         .OrderBy(t => Mathf.Atan2(float.Parse(t.Split(' ')[1]), float.Parse(t.Split(' ')[0]))))
+                Log.Info(p);
+        }
+
         private static void DumpStyle(string filter)
         {
             var level = Object.FindAnyObjectByType<Level>();
@@ -181,6 +249,14 @@ namespace Dodgeball
                 Log.Info($"material {m.name} | " + string.Join(" ", m.GetPropertyNames(MaterialPropertyType.Vector).Where(n => n.Contains("olor")).Select(n => n + "=" + m.GetVector(n)))
                     + " | " + string.Join(" ", m.GetPropertyNames(MaterialPropertyType.Float).Where(n => n is "_Smoothness" or "_Metallic" or "_Surface" or "_BumpScale" or "_Cutoff" or "_AlphaClip").Select(n => n + "=" + m.GetFloat(n)))
                     + " | " + string.Join(" ", m.GetPropertyNames(MaterialPropertyType.Texture).Where(n => m.GetTexture(n)).Select(n => $"{n}={m.GetTexture(n).name}({m.GetTexture(n).width}x{m.GetTexture(n).height}) x{m.GetTextureScale(n)}")));
+        }
+
+        /// <summary>What decides how things bounce off it and what it means to them.</summary>
+        private static string DescribeTouch(Collider c)
+        {
+            var m = c.sharedMaterial;
+            return $"tag={c.tag} phys=" + (m ? $"{m.name} b={m.bounciness} f={m.dynamicFriction}/{m.staticFriction} combine={m.bounceCombine}/{m.frictionCombine}" : "none")
+                + $" include={c.includeLayers.value} exclude={c.excludeLayers.value} offset={c.contactOffset} with=" + string.Join(",", c.GetComponents<Component>().Where(x => !(x is Transform) && !(x is Collider)).Select(x => x.GetType().Name));
         }
 
         private static string Describe(Bounds b) => $"c=({b.center.x:F2},{b.center.y:F2},{b.center.z:F2}) s=({b.size.x:F2},{b.size.y:F2},{b.size.z:F2})";

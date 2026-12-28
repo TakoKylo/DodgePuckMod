@@ -9,6 +9,8 @@ namespace Dodgeball
     {
         public const string Id = "amiki.dodgeball";
 
+        public static readonly Version Version = typeof(Plugin).Assembly.GetName().Version;
+
         private Harmony harmony;
 
         /// <summary>A file that came with the mod.</summary>
@@ -19,13 +21,16 @@ namespace Dodgeball
         {
             try
             {
-                harmony = new Harmony(Id);
+                OneCopy.TurnOffOthers();
+                // With the version, so that another copy that goes off takes only its own patches with it.
+                harmony = new Harmony(Id + " " + Version);
                 harmony.PatchAll(typeof(Plugin).Assembly);
                 Runner.Create();
+                Runner.Ticked += OneCopy.Tick;
                 Runner.Ticked += Wire.Tick;
                 if (!ApplicationManager.IsDedicatedGameServer) ClientSide.Start();
                 GameModes.Register(DodgeballGameMode.ModeName, new DodgeballGameMode());
-                Log.Info("enabled, version " + typeof(Plugin).Assembly.GetName().Version);
+                Log.Info("enabled, version " + Version);
                 return true;
             }
             catch (Exception e)

@@ -4,7 +4,8 @@ namespace Dodgeball
 {
     /// <summary>
     /// Server: the gym has square corners where the rink's boards are round, so straight walls stand in
-    /// for the boards while the mode runs. Only balls ever get that far back.
+    /// for the boards while the mode runs. They take over everything that makes the boards what they are
+    /// to the game (collider layer, tag and material), so balls and sticks meet them just the same.
     /// </summary>
     internal sealed class Walls
     {
@@ -21,7 +22,7 @@ namespace Dodgeball
                 Log.Warn("the rink's boards were not found, so the corners stay round");
                 return;
             }
-            straight = new GameObject("Dodgeball Walls") { layer = boards.gameObject.layer };
+            straight = new GameObject("Dodgeball Walls") { layer = boards.gameObject.layer, tag = boards.tag };
             straight.transform.SetParent(level.transform, false);
             var bounds = boards.bounds;
             foreach (int side in new[] { 1, -1 })
@@ -38,6 +39,7 @@ namespace Dodgeball
             wall.center = centre;
             wall.size = size;
             wall.sharedMaterial = boards.sharedMaterial;
+            wall.contactOffset = boards.contactOffset;
         }
 
         public void Remove()

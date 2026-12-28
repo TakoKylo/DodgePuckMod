@@ -10,7 +10,10 @@ namespace Dodgeball
     internal static class BallBody
     {
         private const string ColliderName = "Dodgeball Collider";
-        private const string LegsName = "Dodgeball Legs";
+        public const string LegsName = "Dodgeball Legs";
+
+        private const float FloorY = 0.028f;
+        private const float SmallestHop = 0.7f;     // m/s, a hop of 2.5 cm
 
         private static PhysicsMaterial rubber;
 
@@ -28,6 +31,23 @@ namespace Dodgeball
             var sphere = shape.AddComponent<SphereCollider>();
             sphere.radius = radius;
             sphere.sharedMaterial = rubber;
+            puck.gameObject.AddComponent<Flight>();
+        }
+
+        /// <summary>
+        /// Ends a ball's last small hops. With this much bounce, and the game letting even the slowest
+        /// touch of the floor bounce, they would go on for ever and a ball lying there trembles.
+        /// </summary>
+        public static void Settle(Puck puck, float radius)
+        {
+            var body = puck.Rigidbody;
+            float above = body.position.y - radius - FloorY;
+            if (puck.HasStickContact || above > 0.03f) return;
+            var velocity = body.linearVelocity;
+            if (Mathf.Abs(velocity.y) > SmallestHop) return;
+            if (velocity.y > 0f) body.linearVelocity = new Vector3(velocity.x, 0f, velocity.z);
+            // Down onto the floor, or it falls these last millimetres and bounces from that.
+            if (above > 0.0005f && above < 0.006f) body.position = new Vector3(body.position.x, FloorY + radius, body.position.z);
         }
 
         /// <summary>
