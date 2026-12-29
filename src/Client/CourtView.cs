@@ -12,6 +12,7 @@ namespace Dodgeball
         private const string Lamps = "Light Row";    // ...except for these
 
         private static readonly List<Renderer> hidden = new List<Renderer>();
+        private static readonly List<GameObject> putAway = new List<GameObject>();
         private static readonly List<Object> owned = new List<Object>();
         private static GameObject gym;
         private static GameObject closing;
@@ -33,13 +34,14 @@ namespace Dodgeball
             if (Gym.PutUp(gym.transform, court))
             {
                 HideArena(level);
-                Log.Info($"gym up in {watch.ElapsedMilliseconds} ms, {hidden.Count} parts of the arena hidden");
+                Log.Info($"gym up in {watch.ElapsedMilliseconds} ms, {hidden.Count + putAway.Count} parts of the arena hidden");
             }
             else
             {
                 Look.Place(gym.transform, "Lines", Own(Gym.Lines(court).ToMesh("Dodgeball Lines")), Look.Baked);
                 Log.Warn("only the lines are up, on the ice");
             }
+            Gym.Measure();
             PrepareClosing();
         }
 
@@ -56,6 +58,14 @@ namespace Dodgeball
                 foreach (var renderer in part.GetComponentsInChildren<Renderer>(true))
                 {
                     if (renderer.forceRenderingOff || renderer.name.StartsWith(Lamps)) continue;
+                    // What the game has joined into one mesh stays as large as it is when Competitive Adjustments resizes
+                    // the arena. So that mod draws it itself, hidden or not, unless its object is off.
+                    if (renderer.isPartOfStaticBatch && renderer.gameObject.activeSelf)
+                    {
+                        renderer.gameObject.SetActive(false);
+                        putAway.Add(renderer.gameObject);
+                        continue;
+                    }
                     renderer.forceRenderingOff = true;
                     hidden.Add(renderer);
                 }
@@ -74,6 +84,9 @@ namespace Dodgeball
             foreach (var renderer in hidden)
                 if (renderer) renderer.forceRenderingOff = false;
             hidden.Clear();
+            foreach (var part in putAway)
+                if (part) part.SetActive(true);
+            putAway.Clear();
             foreach (var thing in owned) Object.Destroy(thing);
             owned.Clear();
             Gym.TakeDown();
@@ -83,6 +96,7 @@ namespace Dodgeball
         public static void Tick()
         {
             if (!gym) return;
+            Gym.Measure();
             Gym.TurnClocks();
             var game = GlobalStateManager.GameState;
             bool on = game.Phase == GamePhase.Play && game.IsOvertime;

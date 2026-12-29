@@ -98,9 +98,10 @@ namespace Dodgeball
         {
             var body = player.PlayerBody;
             var towards = Vector3.back * Court.Side(player.Team);
-            var from = body ? body.transform.position : towards * -(court.BackLine / 2f);
-            var at = new Vector3(from.x, 3f, from.z) - towards * 4f;
-            player.Server_SpawnSpectatorCamera(at, Quaternion.LookRotation(new Vector3(from.x, 1f, from.z) + towards * 4f - at));
+            var from = body ? body.transform.position : Arena.ToWorld(towards * -(court.BackLine / 2f));
+            from.y = Arena.FloorY;
+            var at = from - towards * 4f + Vector3.up * 3f;
+            player.Server_SpawnSpectatorCamera(at, Quaternion.LookRotation(from + towards * 4f + Vector3.up - at));
         }
 
         private void SpawnSafely(Player player)

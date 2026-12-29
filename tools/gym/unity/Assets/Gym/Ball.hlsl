@@ -9,7 +9,6 @@ float _Word, _Age, _BackLine;
 float _DodgeballHall;       // 1 with the gym around it, 0 in the plain arena
 
 #define STEEPEST 0.8        // the same as in Ball.cs
-#define FLOOR 0.028
 
 struct FromMesh { float3 position : POSITION; };
 struct OnBall
@@ -20,6 +19,7 @@ struct OnBall
     float lit : TEXCOORD2;      // 0 in somebody's shadow
 };
 
+float Floor() { return InWorld(float3(0, 0.03, 0)).y - 0.002; }        // how high things lie on it: the same as in Arena.cs
 float3 Centre() { return float3(unity_ObjectToWorld._m03, unity_ObjectToWorld._m13, unity_ObjectToWorld._m23); }
 float Size() { return length(float3(unity_ObjectToWorld._m00, unity_ObjectToWorld._m10, unity_ObjectToWorld._m20)); }     // the mesh is 1 in radius
 float3 Turned(float3 own) { return normalize(mul((float3x3)unity_ObjectToWorld, own)); }
@@ -77,18 +77,19 @@ float4 FragBall(OnBall i) : SV_Target
     albedo = lerp(albedo, float3(0.012, 0.011, 0.016), ink * 0.9);
 
     // Close to the floor the ball stands in its own light
-    float size = Size(), gap = max(0, Centre().y - size - FLOOR), low = saturate(0.32 - flat.y * 0.78);
+    float size = Size(), gap = max(0, Centre().y - size - Floor()), low = saturate(0.32 - flat.y * 0.78);
     float hidden = exp(-gap / (0.7 * size)) * low * (0.35 + 0.65 * low);
 
-    float3 light = Around(n, i.world, i.lit) * lerp(0.3, 1, open) * (1 - 0.93 * hidden);
+    float3 place = InHall(i.world);
+    float3 light = Around(n, place, i.lit) * lerp(0.3, 1, open) * (1 - 0.93 * hidden);
 
     float nv = saturate(dot(n, view)), rough = 1 - smooth, a = max(0.03, rough * rough);
     float mirror = Fresnel(nv, smooth) * open * open;
     float3 r = reflect(-view, n), shine;
     float under = 1 - hidden * saturate(0.5 - r.y * 1.5);
-    [branch] if (_DodgeballHall > 0.5) shine = Mirror(i.world, r, a * 2.2) * under;
+    [branch] if (_DodgeballHall > 0.5) shine = Mirror(place, r, a * 2.2) * under;
     else shine = lerp(float3(0.5, 0.52, 0.56), 0.3, saturate(r.y * 2 + 0.5)) * under;
-    [branch] if (r.y > 0.01) shine += Lamps(i.world, n, view, a) * float3(1, 0.97, 0.9) * lerp(0.35, 1, i.lit);
+    [branch] if (r.y > 0.01) shine += Lamps(place, n, view, a) * float3(1, 0.97, 0.9) * lerp(0.35, 1, i.lit);
     return float4(Shown(albedo * light * (1 - mirror) + shine * mirror), 1);
 }
 
@@ -101,13 +102,13 @@ struct Spot { float4 clip : SV_POSITION; float2 off : TEXCOORD0; nointerpolation
 Spot VertSpot(FromMesh v)
 {
     // The mesh is a flat disc of radius 1; it lies on the floor however the ball is turned
-    float3 centre = Centre(); float size = Size();
+    float3 centre = Centre(); float size = Size(), ground = Floor();
     float2 at = v.position.xz * REACH * size;
     Spot o;
     o.off = at;
-    o.ball = float2(size, max(size * 0.6, centre.y - FLOOR));
-    o.clip = mul(unity_MatrixVP, float4(centre.x + at.x, FLOOR + 0.004, centre.z + at.y, 1));
-    if (centre.y < FLOOR || centre.y > FLOOR + 6 * size) o.clip = 0;
+    o.ball = float2(size, max(size * 0.6, centre.y - ground));
+    o.clip = mul(unity_MatrixVP, float4(centre.x + at.x, ground + 0.004, centre.z + at.y, 1));
+    if (centre.y < ground || centre.y > ground + 6 * size) o.clip = 0;
     return o;
 }
 

@@ -235,7 +235,7 @@ namespace Dodgeball
             float To(Vector3 other) => Vector3.ProjectOnPlane(other - at, Vector3.up).magnitude;
             var others = PlayerRegistry.GetPlayers().Where(p => p != player && p.PlayerBody).ToList();
             var foes = others.Where(p => p.Team != player.Team).ToList();
-            Log.Info($"safe at {at} start={player.PlayerPosition.transform.position} outside={mode.AreaNow.Outside(at):F1} body={(others.Count > 0 ? others.Min(p => To(p.PlayerBody.transform.position)) : 99f):F1} "
+            Log.Info($"safe at {at} start={player.PlayerPosition.transform.position} outside={mode.AreaNow.Outside(Arena.ToCourt(at)):F1} body={(others.Count > 0 ? others.Min(p => To(p.PlayerBody.transform.position)) : 99f):F1} "
                 + $"foe={(foes.Count > 0 ? foes.Min(p => To(p.PlayerBody.transform.position)) : 99f):F1} ball={PuckRegistry.GetPucks().Select(p => To(p.transform.position)).DefaultIfEmpty(99f).Min():F1} took={ms:F2}ms #{++dumps}");
         }
 

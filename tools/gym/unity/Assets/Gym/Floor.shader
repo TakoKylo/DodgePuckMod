@@ -83,9 +83,9 @@ Shader "Dodgeball/Floor"
 
             float4 Frag(Between i) : SV_Target
             {
-                float2 p = i.world.xz, dx = ddx(p), dy = ddy(p);
+                float2 p = i.hall.xz, dx = ddx(p), dy = ddy(p);
                 float2 pixel = max(1e-5, abs(dx) + abs(dy));       // across the boards, along them
-                float3 view = _WorldSpaceCameraPos - i.world;
+                float3 view = Eye() - i.hall;
                 float distance = length(view);
                 view /= distance;
 
@@ -159,7 +159,7 @@ Shader "Dodgeball/Floor"
                 n = normalize(n + float3(wave.x, 0, wave.y));
                 float3 toward;
                 float3 light = Baked(i.light, 1, n, float3(0, 1, 0), toward);
-                float shadow = Shadow(i.world);
+                float shadow = Shadow(InWorld(i.hall));
                 light *= lerp(1, shadow, 0.62) * lerp(1, open, 0.35);
 
                 float smooth = lerp(0.82, near.a, single) + 0.05 * painted - 0.2 * use - 0.16 * scuff - 0.07 * (fine.g - 0.4);
@@ -176,9 +176,9 @@ Shader "Dodgeball/Floor"
                     float3 m = normalize(n + along * k * spread * 0.62);
                     float3 r = reflect(-view, m);
                     r.y = max(r.y, 0.004);
-                    seen += 0.5 * Mirror(i.world, r, max(0.012, a * 2.2 * lerp(1, nv, 0.7) + 0.6 * spread));
+                    seen += 0.5 * Mirror(i.hall, r, max(0.012, a * 2.2 * lerp(1, nv, 0.7) + 0.6 * spread));
                 }
-                float3 shine = seen + Lamps(i.world, n, view, a) * float3(1, 0.97, 0.9);
+                float3 shine = seen + Lamps(i.hall, n, view, a) * float3(1, 0.97, 0.9);
                 // Where someone stands, their dark shape hides some of what is mirrored
                 shine *= lerp(1, shadow, 0.45) * lerp(1, open, 0.7);
 

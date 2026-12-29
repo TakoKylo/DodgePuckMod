@@ -18,6 +18,7 @@ namespace Dodgeball
         // What came out of the bundle, to be let go of again
         private static readonly HashSet<Object> loaded = new HashSet<Object>();
         private static readonly List<Transform> hands = new List<Transform>();
+        private static readonly int Shrink = Shader.PropertyToID("_DodgeballShrink"), Shift = Shader.PropertyToID("_DodgeballShift");
         private static int minute;
 
         /// <summary>Puts the gym up. False if that can't be done: its file is missing, or the graphics card can't draw it.</summary>
@@ -54,6 +55,14 @@ namespace Dodgeball
 
             Ball.Reflect(mirror);
             var gym = Object.Instantiate(prefab, parent, false);
+            foreach (var net in gym.GetComponentsInChildren<MeshRenderer>().Where(part => part.name == "Net"))
+            {
+                // Competitive Adjustments can make the glass behind the hockey goals higher, and takes along what is as
+                // high as the glass. This net is, so it would be pulled up in the corners. It says it is taller than it is.
+                var bounds = net.localBounds;
+                bounds.max += 2f * Vector3.up;
+                net.localBounds = bounds;
+            }
             hands.AddRange(gym.GetComponentsInChildren<Transform>().Where(part => part.name == "Hour" || part.name == "Minute"));
             minute = -1;
             return true;
@@ -67,6 +76,16 @@ namespace Dodgeball
             foreach (var thing in loaded)
                 if (thing) Object.DestroyImmediate(thing, true);
             loaded.Clear();
+        }
+
+        /// <summary>
+        /// The light, the lines and the reflections are looked up by the place in the hall as it was made. When the
+        /// arena is another size, this tells the shaders of the gym and the balls how to get there.
+        /// </summary>
+        public static void Measure()
+        {
+            Shader.SetGlobalVector(Shrink, Arena.WayOnCourt(Vector3.one) - Vector3.one);
+            Shader.SetGlobalVector(Shift, Arena.ToCourt(Vector3.zero));
         }
 
         /// <summary>The clocks on the end walls show the player's own time.</summary>

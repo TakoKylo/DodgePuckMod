@@ -99,6 +99,7 @@ namespace Dodgeball
         {
             base.HandleConfigLoaded();
             court = Court.From(Config);
+            Arena.Is(Level);
             MoveStarts();
             walls = new Walls(Level);
             listener.Subscribe<PuckSpawned>(message => { if (!message.Puck.IsReplay) BallBody.MakeBall(message.Puck, Config.ballRadius, Config.ballBounciness); });
@@ -121,7 +122,7 @@ namespace Dodgeball
             walls = null;
             foreach (var body in PlayerRegistry.GetPlayerBodies()) BallBody.RemoveLegs(body);
             foreach (var start in hockeyStarts)
-                if (start.Key) start.Key.transform.position = start.Value;
+                if (start.Key) start.Key.transform.localPosition = start.Value;
             hockeyStarts.Clear();
             // Test bots go back to playing hockey.
             BotManager.Server_SetBotBehavior(BotManager.DefaultBehavior);
@@ -138,12 +139,12 @@ namespace Dodgeball
             foreach (var position in PlayerRegistry.GetPlayerPositions())
             {
                 if (!PlayerUtils.IsPlayingTeam(position.Team)) continue;
-                var start = position.transform.position;
-                hockeyStarts[position] = start;
+                hockeyStarts[position] = position.transform.localPosition;
+                var start = Arena.ToCourt(position.transform.position);
                 // The goalie starts behind the back line, and a bot may still take the spot.
                 float furthest = Mathf.Max(0f, court.BackLine - 2f);
                 start.z = Court.Side(position.Team) * Mathf.Min(Mathf.Abs(start.z) + Config.spawnSetback, furthest);
-                position.transform.position = start;
+                position.transform.position = Arena.ToWorld(start);
             }
         }
 
@@ -362,7 +363,7 @@ namespace Dodgeball
         {
             const float gap = 0.1f;
             float reach = Config.ballRadius + gap, end = Court.HalfWidth - 2f * reach;
-            Vector3 At(float there) => new Vector3(there, reach, 0f);
+            Vector3 At(float there) => Arena.ToWorld(new Vector3(there, 0f, 0f)) + Vector3.up * reach;
             for (float off = 0f; off < end; off += 2f * reach)
                 foreach (float there in new[] { x - off, x + off })
                     if (Mathf.Abs(there) <= end && !Physics.CheckSphere(At(there), reach, ~LayerMask.GetMask("Ice"), QueryTriggerInteraction.Ignore))
@@ -554,7 +555,7 @@ namespace Dodgeball
                 var player = body.Player;
                 if (!player || player.IsReplay || !PlayerUtils.IsPlayingTeam(player.Team)) continue;
                 int side = Court.Side(player.Team);
-                var at = body.transform.position;
+                var at = Arena.ToCourt(body.transform.position);
                 // How far past the centre line they are, and past the nearest of the other lines.
                 float centre = -at.z * side, outside = area.Outside(at);
                 bool overCentre = centre >= outside;
@@ -566,10 +567,10 @@ namespace Dodgeball
                     if (IsProtected(player) || past < Config.lineMargin) continue;
                     // Over the centre line they go back to their own half. Anywhere else they are out of the way.
                     var away = area.Outwards(at);
-                    var what = overCentre ? Happening.CrossedCentre : IsCaught(at, body.Rigidbody.linearVelocity, area) ? Happening.CaughtByZone
+                    var what = overCentre ? Happening.CrossedCentre : IsCaught(at, Arena.WayOnCourt(body.Rigidbody.linearVelocity), area) ? Happening.CaughtByZone
                         : area.IsCircle ? Happening.LeftCircle : Mathf.Abs(away.z) >= Mathf.Abs(away.x) ? Happening.CrossedBackLine : Happening.CrossedSideLine;
                     PutOut(player, (overCentre ? Vector3.forward * side : away) * 2f);
-                    var crossed = new GameEvent { What = what, Subject = Id(player), Team = player.Team, Where = at };
+                    var crossed = new GameEvent { What = what, Subject = Id(player), Team = player.Team, Where = body.transform.position };
                     Announce(crossed, $"{PlayerUtils.GetColoredUsername(player)} {(what == Happening.CaughtByZone ? "was " : "")}{Words.How(crossed)}");
                 }
                 // The closing lines leave whoever is down behind them. The other half has to stay clear.
@@ -593,19 +594,19 @@ namespace Dodgeball
             foreach (var puck in PuckRegistry.GetPucks())
             {
                 if (puck.IsReplay) continue;
-                var position = puck.transform.position;
-                if (position.y < -2f || Mathf.Abs(position.z) > OutOfBounds || Mathf.Abs(position.x) > OutOfBounds)
+                var at = Arena.ToCourt(puck.transform.position);
+                if (at.y < -2f || Mathf.Abs(at.z) > OutOfBounds || Mathf.Abs(at.x) > OutOfBounds)
                 {
                     if (!toRecycle.Contains(puck)) toRecycle.Add(puck);
                     continue;
                 }
                 BallBody.Settle(puck, Config.ballRadius);
                 // Nobody is allowed out there to fetch it, so it rolls back by itself.
-                float outside = area.Outside(position);
-                if (Mathf.Abs(position.z) > BehindGoal && Mathf.Abs(position.x) < 2.5f)     // around the net
-                    puck.Rigidbody.AddForce(new Vector3(position.x < 0f ? -1f : 1f, 0f, 0f) * (InSuddenDeath ? BallRecall : BallPushback), ForceMode.Acceleration);
-                else if (InSuddenDeath) Recall(puck, area, outside);
-                else if (outside > 0f) puck.Rigidbody.AddForce(area.Outwards(position) * -BallPushback, ForceMode.Acceleration);
+                float outside = area.Outside(at);
+                if (Mathf.Abs(at.z) > BehindGoal && Mathf.Abs(at.x) < 2.5f)     // around the net
+                    puck.Rigidbody.AddForce(new Vector3(at.x < 0f ? -1f : 1f, 0f, 0f) * (InSuddenDeath ? BallRecall : BallPushback), ForceMode.Acceleration);
+                else if (InSuddenDeath) Recall(puck, area.Outwards(at), outside);
+                else if (outside > 0f) puck.Rigidbody.AddForce(area.Outwards(at) * -BallPushback, ForceMode.Acceleration);
             }
             if (toRecycle.Count == 0) return;
             var gone = toRecycle.ToList();      // each one taken away also leaves that list
@@ -620,11 +621,11 @@ namespace Dodgeball
         /// Sudden death: brings a ball back to where there still are players, faster from further away, and
         /// lets go of it a little inside the edge. There has to be one within reach until the end.
         /// </summary>
-        private static void Recall(Puck puck, Area area, float outside)
+        private static void Recall(Puck puck, Vector3 outwards, float outside)
         {
             if (outside < -RecallInside) return;
             var velocity = Vector3.ProjectOnPlane(puck.Rigidbody.linearVelocity, Vector3.up);
-            var wanted = area.Outwards(puck.transform.position) * -Mathf.Min(1.5f + 0.5f * Mathf.Max(0f, outside), 7f);
+            var wanted = outwards * -Mathf.Min(1.5f + 0.5f * Mathf.Max(0f, outside), 7f);
             puck.Rigidbody.AddForce(Vector3.ClampMagnitude((wanted - velocity) * 3f, BallRecall), ForceMode.Acceleration);
         }
 

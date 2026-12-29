@@ -658,7 +658,7 @@ sealed class Hall
         Use(Mat.Paint, Rgb(150, 154, 158, 1.4f));
         float handle = r0 + wide * (1 + seed & 3) / panes + 0.12f;
         m.Rod(w.At(handle, low + 0.98f, -0.03f), w.At(handle, Sill - 1.1f, 0.05f), 0.009f, 5);
-        Use(Mat.Glass, new Vector4(0.42f, 0.55f, 0.7f, 1f), null, 0f);
+        Use(Mat.Panes, new Vector4(0.42f, 0.55f, 0.7f, 1f), null, 0f);
         m.LetsLightBy = true;
         m.Flat(w.At(r0 + 0.05f, low + 0.05f, -0.105f), w.At(r0 + 0.05f, Head - 0.05f, -0.105f), w.At(r1 - 0.05f, Head - 0.05f, -0.105f), w.At(r1 - 0.05f, low + 0.05f, -0.105f), w.N);
         m.LetsLightBy = false;

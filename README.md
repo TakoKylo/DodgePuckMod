@@ -46,6 +46,10 @@ The server writes `dodgeball_game_mode_config.json` the first time dodgeball run
 | `suddenDeath` | true | |
 | `dottedLineSeconds`, `dottedLineHoldSeconds`, `circleSeconds` | 20, 10, 25 | closing in to the dotted lines, waiting there, closing in to the circle |
 
+### With Competitive Adjustments
+
+Both mods can be on. What a server sets for its pucks there (size, weight, drag, ball mode and so on) is for hockey, and dodgeballs stay as they are. If it resizes or moves its arena, the lines, the walls and the gym go along with it.
+
 ## Building
 
 Needs the .NET SDK and the game or its dedicated server, whose own assemblies it is built against.

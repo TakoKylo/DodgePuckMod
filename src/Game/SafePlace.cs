@@ -31,8 +31,9 @@ namespace Dodgeball
             for (float z = FromLines; z <= inside.Back; z += Step)
             for (float x = -inside.Side; x <= inside.Side; x += Step)
             {
-                var at = new Vector3(x, start.y, side * z);
-                if (inside.Outside(at) > 0.01f) continue;
+                if (inside.Outside(new Vector3(x, 0f, side * z)) > 0.01f) continue;
+                var at = Arena.OnFloor(x, side * z);
+                at.y = start.y;
                 float score = Score(at, start, player.Team, bodies, balls, out bool clear);
                 if (score <= (clear ? bestScore : secondScore) || !IsFree(at)) continue;
                 if (clear) (best, bestScore) = (at, score);

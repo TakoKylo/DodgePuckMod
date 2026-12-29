@@ -1,7 +1,7 @@
 using System.Numerics;
 
 /// <summary>What a surface is made of. Each is one material, and so one draw call.</summary>
-enum Mat { Block, Paint, Vinyl, Deck, Rubber, Timber, Print, Cloth, Lettering, Stencil, Floor, Glass, Net, Bars, Glow, Proxy }
+enum Mat { Block, Paint, Vinyl, Deck, Rubber, Timber, Print, Cloth, Lettering, Stencil, Floor, Panes, Net, Bars, Glow, Proxy }
 
 struct Vertex
 {
@@ -47,7 +47,7 @@ sealed class Model
     public static readonly Dictionary<Mat, float> Tile = new()
     {
         [Mat.Block] = 2.4f, [Mat.Paint] = 1f, [Mat.Vinyl] = 0.6f, [Mat.Deck] = 1.6f, [Mat.Rubber] = 1.5f, [Mat.Timber] = 1f, [Mat.Print] = 1f, [Mat.Cloth] = 1f, [Mat.Lettering] = 1f, [Mat.Stencil] = 1f,
-        [Mat.Floor] = 1f, [Mat.Glass] = 1f, [Mat.Net] = 1f, [Mat.Bars] = 1f, [Mat.Glow] = 1f, [Mat.Proxy] = 1f,
+        [Mat.Floor] = 1f, [Mat.Panes] = 1f, [Mat.Net] = 1f, [Mat.Bars] = 1f, [Mat.Glow] = 1f, [Mat.Proxy] = 1f,
     };
 
     public Mat Mat = Mat.Paint;

@@ -5,6 +5,8 @@ What `assets/gym/gym.bundle` and `assets/ball/ball.bundle` are made with. The mo
 1. `builder` (C#, no game needed) models the hall (`Hall.cs`), draws the signs and banners (`Art.cs`), makes the textures (`Textures.cs`) and works out the light of the lamps (`Baker.cs`). It writes to `out`.
 2. `unity` (Unity 6000.2.15f1, no packages) turns that into the bundle. The shaders are in `unity/Assets/Gym`. The floor's shader also paints the lines of the court.
 
+A server can have Competitive Adjustments resize its arena, and the gym with it. So the shaders look everything up by the place in the hall as it was made (`InHall` in `Gym.hlsl`). That mod also takes every part with "glass" in its name for the rink's, which is why the windows are called `Panes`.
+
 The ball goes the same way: `Ball.cs` in `builder` draws it (the moulded pattern, the print, the wear), `BallMaker.cs` in `unity` makes the bundle, and `Ball.shader` gives it the light and the reflections of the hall.
 
 ## The pictures

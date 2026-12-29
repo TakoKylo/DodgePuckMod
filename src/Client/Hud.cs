@@ -284,7 +284,7 @@ namespace Dodgeball
         /// <summary>The line you are close to crossing, if there is one.</summary>
         private static string LineAhead(Player me)
         {
-            var at = me.PlayerBody.transform.position;
+            var at = Arena.ToCourt(me.PlayerBody.transform.position);
             var area = CourtView.AreaNow;
             float near = area.IsCircle ? WarningInCircle : WarningDistance;
             if (at.z * Court.Side(me.Team) < near) return "CENTRE LINE";

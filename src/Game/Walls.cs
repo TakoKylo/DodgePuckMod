@@ -24,11 +24,11 @@ namespace Dodgeball
             }
             straight = new GameObject("Dodgeball Walls") { layer = boards.gameObject.layer, tag = boards.tag };
             straight.transform.SetParent(level.transform, false);
-            var bounds = boards.bounds;
+            float bottom = Arena.ToCourt(boards.bounds.min).y, top = Arena.ToCourt(boards.bounds.max).y, middle = (bottom + top) / 2f, high = top - bottom;
             foreach (int side in new[] { 1, -1 })
             {
-                Add(new Vector3(side * (Court.HalfWidth + Thickness / 2f), bounds.center.y, 0f), new Vector3(Thickness, bounds.size.y, 2f * (Court.HalfLength + Thickness)));
-                Add(new Vector3(0f, bounds.center.y, side * (Court.HalfLength + Thickness / 2f)), new Vector3(2f * (Court.HalfWidth + Thickness), bounds.size.y, Thickness));
+                Add(new Vector3(side * (Court.HalfWidth + Thickness / 2f), middle, 0f), new Vector3(Thickness, high, 2f * (Court.HalfLength + Thickness)));
+                Add(new Vector3(0f, middle, side * (Court.HalfLength + Thickness / 2f)), new Vector3(2f * (Court.HalfWidth + Thickness), high, Thickness));
             }
             boards.enabled = false;
         }

@@ -6,11 +6,12 @@ namespace Dodgeball
     /// <summary>Makes a puck look and sound like a dodgeball. It has a trail for as long as it can put someone out.</summary>
     internal sealed class BallView : MonoBehaviour
     {
-        private const string PuckMesh = "puck";
+        private const string PuckMesh = "puck", OtherBall = "BallMesh";
 
         private Puck puck;
         private Renderer original;
         private GameObject ball;
+        private Renderer[] parts;
         private TrailRenderer trail;     // on its own object, as it would be outlined with the ball
         private Knocks knocks;
 
@@ -30,11 +31,12 @@ namespace Dodgeball
             puck = GetComponent<Puck>();
             var mine = transform.Find(PuckMesh);
             if (mine) mine.TryGetComponent(out original);
-            HidePuck();
 
             float radius = Wire.State.Court.BallRadius;
             // The puck's own layer, which is what the outline and silhouette options look for.
             ball = Ball.Make(transform, radius, original ? original.gameObject.layer : gameObject.layer, puck.NetworkObjectId);
+            parts = ball.GetComponentsInChildren<Renderer>();
+            StayBall();
 
             trail = new GameObject("Dodgeball Trail").AddComponent<TrailRenderer>();
             trail.transform.SetParent(transform, false);
@@ -64,16 +66,22 @@ namespace Dodgeball
         }
 
         // Late, so that it comes after what other mods did in this frame.
-        private void LateUpdate() => HidePuck();
+        private void LateUpdate() => StayBall();
 
         /// <summary>
         /// The puck sits inside the ball, where the game's silhouette option would show it through the ball.
         /// Baseball makes balls out of pucks as well, and shows every puck again when it stops, which is a
         /// frame after dodgeball started. It does that with forceRenderingOff, so this is the other switch.
+        /// Competitive Adjustments gives pucks another size, or has them be balls of its own, and hides the rest.
         /// </summary>
-        private void HidePuck()
+        private void StayBall()
         {
             if (original && original.enabled) original.enabled = false;
+            if (transform.localScale != Vector3.one) transform.localScale = Vector3.one;
+            foreach (var part in parts)
+                if (!part.enabled) part.enabled = true;
+            var other = transform.Find(OtherBall);
+            if (other && other.TryGetComponent<Renderer>(out var its) && its.enabled) its.enabled = false;
         }
 
         private void OnDestroy()

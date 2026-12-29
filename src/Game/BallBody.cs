@@ -12,7 +12,6 @@ namespace Dodgeball
         private const string ColliderName = "Dodgeball Collider";
         public const string LegsName = "Dodgeball Legs";
 
-        private const float FloorY = 0.028f;
         private const float SmallestHop = 0.7f;     // m/s, a hop of 2.5 cm
 
         private static PhysicsMaterial rubber;
@@ -31,7 +30,11 @@ namespace Dodgeball
             var sphere = shape.AddComponent<SphereCollider>();
             sphere.radius = radius;
             sphere.sharedMaterial = rubber;
-            puck.gameObject.AddComponent<Flight>().LyingAt = FloorY + radius;
+            // Competitive Adjustments can have skaters let pucks through. With more to say than they have, a ball still hits them.
+            sphere.includeLayers = LayerMask.GetMask("Player Mesh");
+            sphere.layerOverridePriority = 1;
+            puck.gameObject.AddComponent<Flight>().Radius = radius;
+            puck.gameObject.AddComponent<SameBall>();
         }
 
         /// <summary>
@@ -41,13 +44,13 @@ namespace Dodgeball
         public static void Settle(Puck puck, float radius)
         {
             var body = puck.Rigidbody;
-            float above = body.position.y - radius - FloorY;
+            float lying = Arena.FloorY + radius, above = body.position.y - lying;
             if (puck.HasStickContact || above > 0.03f) return;
             var velocity = body.linearVelocity;
             if (Mathf.Abs(velocity.y) > SmallestHop) return;
             if (velocity.y > 0f) body.linearVelocity = new Vector3(velocity.x, 0f, velocity.z);
             // Down onto the floor, or it falls these last millimetres and bounces from that.
-            if (above > 0.0005f && above < 0.006f) body.position = new Vector3(body.position.x, FloorY + radius, body.position.z);
+            if (above > 0.0005f && above < 0.006f) body.position = new Vector3(body.position.x, lying, body.position.z);
         }
 
         /// <summary>

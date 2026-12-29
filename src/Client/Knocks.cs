@@ -30,7 +30,7 @@ namespace Dodgeball
         // From the game, volume 1 is this hard.
         private const float FullVolume = 30f;
 
-        private const float FloorY = 0.028f, HeadHeight = 1.7f, BodyRadius = 0.35f;
+        private const float HeadHeight = 1.7f, BodyRadius = 0.35f;
 
         // Whatever moves is somewhere else by the time the update is here: a swung stick by half a metre.
         private const float Reach = 0.6f;
@@ -151,9 +151,11 @@ namespace Dodgeball
         {
             // A ball that a stick lifts off the floor, or takes away from the wall, didn't come at them.
             bool Into(float speed, float side, float back) => speed * side > 0.5f && back * side < -0.5f;
-            if (place.y - Radius < FloorY + 0.08f && Into(coming.y, -1f, push.y)) return Surface.Floor;
-            if (Mathf.Abs(place.x) + Radius > Court.HalfWidth - 0.1f && Into(coming.x, Mathf.Sign(place.x), push.x)) return Surface.Wall;
-            if (Mathf.Abs(place.z) + Radius > Court.HalfLength - 0.1f && Into(coming.z, Mathf.Sign(place.z), push.z)) return Surface.Wall;
+            if (place.y - Radius < Arena.FloorY + 0.08f && Into(coming.y, -1f, push.y)) return Surface.Floor;
+            float side = Mathf.Sign(place.x), end = Mathf.Sign(place.z);
+            var corner = Arena.OnFloor(side * Court.HalfWidth, end * Court.HalfLength);
+            if ((corner.x - place.x) * side < Radius + 0.1f && Into(coming.x, side, push.x)) return Surface.Wall;
+            if ((corner.z - place.z) * end < Radius + 0.1f && Into(coming.z, end, push.z)) return Surface.Wall;
 
             if (Physics.CheckSphere(place, Radius + 0.1f, LayerMask.GetMask("Goal Post"), QueryTriggerInteraction.Ignore)) return Surface.Post;
             if (Physics.CheckSphere(place, Radius + 0.1f, LayerMask.GetMask("Goal Net"), QueryTriggerInteraction.Ignore)) return Surface.Net;
@@ -204,7 +206,7 @@ namespace Dodgeball
         {
             Note($"told by the game: {surface ?? Surface.Floor} {hard:F1} at {at:F1} ball {puck.NetworkObjectId}");
             if (Time.unscaledTime - heardAt < 0.25f || push != Vector3.zero || hard < Softest) return;
-            Heard(surface ?? (at.y - Radius < FloorY + 0.4f ? Surface.Floor : Surface.Body), at, hard);
+            Heard(surface ?? (at.y - Radius < Arena.FloorY + 0.4f ? Surface.Floor : Surface.Body), at, hard);
         }
 
         private void Heard(Surface surface, Vector3 place, float hard)

@@ -128,10 +128,10 @@ namespace Dodgeball
         private Puck puck;
         private int floorLayer;
 
-        /// <summary>How high its middle is when it lies on the floor.</summary>
-        public float LyingAt { get; set; }
+        public float Radius { get; set; }
 
-        private float Height => transform.position.y - LyingAt;
+        /// <summary>How far it is above where it would lie on the floor.</summary>
+        private float Height => transform.position.y - Radius - Arena.FloorY;
 
         /// <summary>Whether it is in the air and comes from a stick.</summary>
         private bool IsShot => holds.Count > 0 && wallAt != Time.fixedTimeAsDouble && floorAt != Time.fixedTimeAsDouble && rise >= Lift;

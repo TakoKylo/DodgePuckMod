@@ -54,6 +54,7 @@ namespace Dodgeball
 
         private static void Refresh()
         {
+            Arena.Is(level);
             if (!Wire.State.Active || !level)
             {
                 Undress();

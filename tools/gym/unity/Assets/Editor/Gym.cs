@@ -212,7 +212,7 @@ public static class Gym
         }
         var floor = New("Floor", "Floor");
         floor.SetTexture("_Boards", Picture("boards")); floor.SetTexture("_BoardsRelief", Picture("boards_n")); floor.SetTexture("_Court", Picture("court"));
-        New("Glass", "Glass");
+        New("Panes", "Glass");      // Competitive Adjustments takes what has "glass" in its name for the rink's, and can make that higher
         New("Net", "Net").SetVector("_Ropes", new Vector4(3.588f, 1.382f, 0.024f, 0f));
         var bars = New("Bars", "Net"); bars.SetVector("_Opening", new Vector4(0.142f, 0f, 0f, 0f)); bars.SetFloat("_Cord", 0.015f); bars.SetFloat("_Knots", 0f);
         foreach (var name in made.Keys.ToArray()) made[name] = Keep(made[name], name + ".mat");

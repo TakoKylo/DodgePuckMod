@@ -71,7 +71,7 @@ namespace Dodgeball
             yaw = me.Team == PlayerTeam.Blue ? 180f : 0f;
             pitch = FirstPitch;
             var at = camera.transform.position + Quaternion.Euler(0f, yaw, 0f) * Vector3.forward * Distance;
-            focus = new Vector3(at.x, AboveSkates, at.z);
+            focus = new Vector3(at.x, Arena.FloorY + AboveSkates, at.z);
         }
 
         /// <summary>Turns with the mouse. Returns 1 to go to the next player, -1 to go back.</summary>
@@ -127,8 +127,9 @@ namespace Dodgeball
         /// <summary>How far back it can go before it is in a wall or the floor.</summary>
         private static float Room(Vector3 back)
         {
-            float room = Mathf.Min(Distance, Mathf.Min(Until(focus.x, back.x, Court.HalfWidth - FromWalls), Until(focus.z, back.z, Court.HalfLength - FromWalls)));
-            if (back.y < 0f) room = Mathf.Min(room, (focus.y - FromWalls) / -back.y);
+            Vector3 from = Arena.ToCourt(focus), way = Arena.WayOnCourt(back);
+            float room = Mathf.Min(Distance, Mathf.Min(Until(from.x, way.x, Court.HalfWidth - FromWalls), Until(from.z, way.z, Court.HalfLength - FromWalls)));
+            if (way.y < 0f) room = Mathf.Min(room, (from.y - FromWalls) / -way.y);
             return Mathf.Max(0.2f, room);
         }
 

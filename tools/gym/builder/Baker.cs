@@ -34,7 +34,7 @@ sealed class Baker
         for (int k = 0; k < parts.Length; k++)
         {
             var part = parts[k];
-            if (part.Mat is Mat.Glass or Mat.Net or Mat.Bars or Mat.Glow or Mat.Lettering or Mat.Stencil) continue;
+            if (part.Mat is Mat.Panes or Mat.Net or Mat.Bars or Mat.Glow or Mat.Lettering or Mat.Stencil) continue;
             for (int i = 0; i < part.Indices.Count; i += 3)
             {
                 if (part.Hidden[i / 3]) continue;

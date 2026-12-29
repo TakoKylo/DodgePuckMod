@@ -6,6 +6,16 @@ float4x4 unity_ObjectToWorld;
 float4x4 unity_MatrixVP;
 float3 _WorldSpaceCameraPos;
 
+// ---- the place in the hall ----
+
+// A server can have Competitive Adjustments stretch its arena or move it, and the gym with it. The lamps, the lines,
+// the pictures and the light go by the place in the hall as it was made. Both are 0 when it still is like that.
+float3 _DodgeballShrink, _DodgeballShift;
+
+float3 InHall(float3 world) { return world * (1 + _DodgeballShrink) + _DodgeballShift; }
+float3 InWorld(float3 hall) { return (hall - _DodgeballShift) / (1 + _DodgeballShrink); }
+float3 Eye() { return InHall(_WorldSpaceCameraPos); }
+
 SamplerState sampler_LinearClamp;
 SamplerState sampler_TrilinearClamp;
 
@@ -38,6 +48,7 @@ float4 _MainLightShadowmapSize;     // 1/w, 1/h, w, h
 Texture2D _MainLightShadowmapTexture;
 SamplerComparisonState sampler_LinearClampCompare;
 
+/// p: in the world, as everything the game has
 float Shadow(float3 p)
 {
 #if defined(_MAIN_LIGHT_SHADOWS) || defined(_MAIN_LIGHT_SHADOWS_CASCADE)
@@ -161,7 +172,7 @@ struct Corner
 struct Between
 {
     float4 clip : SV_POSITION;
-    float3 world : TEXCOORD0;
+    float3 hall : TEXCOORD0;    // the place in it
     float3 normal : TEXCOORD1;
     float4 tangent : TEXCOORD2;
     float2 uv : TEXCOORD3;
@@ -173,10 +184,11 @@ struct Between
 Between Vert(Corner v)
 {
     Between o;
-    o.world = mul(unity_ObjectToWorld, float4(v.position, 1)).xyz;
-    o.clip = mul(unity_MatrixVP, float4(o.world, 1));
-    o.normal = mul((float3x3)unity_ObjectToWorld, v.normal);
-    o.tangent = float4(mul((float3x3)unity_ObjectToWorld, v.tangent.xyz), v.tangent.w);
+    float3 world = mul(unity_ObjectToWorld, float4(v.position, 1)).xyz;
+    o.hall = InHall(world);
+    o.clip = mul(unity_MatrixVP, float4(world, 1));
+    o.normal = mul((float3x3)unity_ObjectToWorld, v.normal) * (1 + _DodgeballShrink);
+    o.tangent = float4(mul((float3x3)unity_ObjectToWorld, v.tangent.xyz) * (1 + _DodgeballShrink), v.tangent.w);
     o.uv = v.uv;
     o.light = v.light;
     o.corner = v.corner.rgb;

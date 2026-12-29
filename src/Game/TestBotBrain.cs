@@ -60,7 +60,7 @@ namespace Dodgeball
 
             // Behind the ball, or wandering about when there is none.
             var goal = ball ? ball.transform.position + Vector3.forward * (side * 1.2f)
-                : new Vector3(context.HomePosition.x + Mathf.Sin(Time.time * 0.5f + seed) * 5f, 0f, side * (mode.AreaNow.Back * 0.5f + Mathf.Sin(Time.time * 0.37f + seed) * 4f));
+                : Arena.OnFloor(Arena.ToCourt(context.HomePosition).x + Mathf.Sin(Time.time * 0.5f + seed) * 5f, side * (mode.AreaNow.Back * 0.5f + Mathf.Sin(Time.time * 0.37f + seed) * 4f));
             goal = Inside(goal, side);
             // Too close to a line, or passed by one that is closing in: that comes first.
             var safe = Inside(at, side);
@@ -101,9 +101,8 @@ namespace Dodgeball
         /// <summary>The nearest point that is safely within the lines.</summary>
         private Vector3 Inside(Vector3 point, int side)
         {
-            var inside = mode.AreaNow.Inset(KeepOff).Nearest(new Vector3(point.x, 0f, point.z));
-            inside.z = side * Mathf.Max(inside.z * side, KeepOff - 0.4f);
-            return inside;
+            var inside = mode.AreaNow.Inset(KeepOff).Nearest(Arena.ToCourt(point));
+            return Arena.OnFloor(inside.x, side * Mathf.Max(inside.z * side, KeepOff - 0.4f));
         }
 
         /// <summary>The nearest ball on its side that no teammate is closer to.</summary>
@@ -111,7 +110,7 @@ namespace Dodgeball
         {
             var mates = PlayerRegistry.GetPlayersByTeam(me.Team).Where(p => p != me && p.IsBot && p.PlayerBody && !mode.IsOut(p)).ToList();
             return PuckRegistry.GetPucks()
-                .Where(p => p && !p.IsReplay && p.transform.position.z * side > -0.8f)
+                .Where(p => p && !p.IsReplay && Arena.ToCourt(p.transform.position).z * side > -0.8f)
                 .Where(p => (p.transform.position - Inside(p.transform.position, side)).magnitude < Reach)
                 .OrderBy(p => (p.transform.position - at).sqrMagnitude)
                 .FirstOrDefault(p => mates.All(m => (m.PlayerBody.transform.position - p.transform.position).sqrMagnitude >= (at - p.transform.position).sqrMagnitude));
@@ -128,7 +127,7 @@ namespace Dodgeball
             if (atGoal)
             {
                 // Low: it may bounce on its way there.
-                var way = new Vector3(Random.Range(-1.3f, 1.3f), 0f, -side * 40.3f) - from;
+                var way = Arena.OnFloor(0f, -side * 40.3f) + Vector3.right * Random.Range(-1.3f, 1.3f) - from;
                 shot = Vector3.ProjectOnPlane(way, Vector3.up).normalized * 28f + Vector3.up * 4.5f;
             }
             else

@@ -25,9 +25,9 @@ void Lay(float3 p, float3 n, out float2 uv, out float3 right, out float3 up)
 
 float4 Frag(Between i) : SV_Target
 {
-    float3 flat = normalize(i.normal), view = normalize(_WorldSpaceCameraPos - i.world);
+    float3 flat = normalize(i.normal), view = normalize(Eye() - i.hall);
     float2 place; float3 right, up;
-    Lay(i.world, flat, place, right, up);
+    Lay(i.hall, flat, place, right, up);
 
     float4 color;
     float alpha = 1;
@@ -60,7 +60,7 @@ float4 Frag(Between i) : SV_Target
     float3 fine = _Marks.Sample(sampler_Marks, place / 2.9).rgb, wide = _Marks.Sample(sampler_Marks, place.yx / 9.7 + 0.37).rgb;
     float dirt = saturate(fine.g * 0.55 + wide.b * 0.75 - 0.35);
     // More of it low on the walls, where shoes and mops reach
-    dirt = saturate(dirt + saturate(1 - i.world.y / 0.45) * (1 - abs(flat.y)) * (0.15 + 0.9 * fine.g * wide.g)) * _Grime;
+    dirt = saturate(dirt + saturate(1 - i.hall.y / 0.45) * (1 - abs(flat.y)) * (0.15 + 0.9 * fine.g * wide.g)) * _Grime;
     float3 albedo = color.rgb * _Scale * tint;
     albedo = lerp(albedo, albedo * float3(0.74, 0.69, 0.62), dirt);
     float smooth = saturate(color.a * _Smooth * gloss - 0.35 * dirt - 0.12 * fine.r * _Grime);
@@ -75,15 +75,15 @@ float4 Frag(Between i) : SV_Target
     float open = lerp(1, relief.b, 0.9);
     float down = saturate(flat.y * 4 - 1);
     light *= open;
-    [branch] if (down > 0) light *= lerp(1, Shadow(i.world), 0.62 * down);
+    [branch] if (down > 0) light *= lerp(1, Shadow(InWorld(i.hall)), 0.62 * down);
     if (lit < 0.5) light = 1.25;
 
     float nv = saturate(dot(n, view)), rough = 1 - smooth, a = max(0.02, rough * rough);
     float mirror = Fresnel(nv, smooth) * open;
     float reached = saturate(Luma(light) * 1.6);       // what no light gets to mirrors little
     float3 r = reflect(-view, n);
-    float3 shine = Mirror(i.world + flat * 0.02, r, a * 2.2);
-    [branch] if (a < 0.45 && r.y > 0.01) shine += Lamps(i.world, n, view, a) * (saturate((0.45 - a) * 8) * float3(1, 0.97, 0.9));       // on what is dull they don't show
+    float3 shine = Mirror(i.hall + flat * 0.02, r, a * 2.2);
+    [branch] if (a < 0.45 && r.y > 0.01) shine += Lamps(i.hall, n, view, a) * (saturate((0.45 - a) * 8) * float3(1, 0.97, 0.9));       // on what is dull they don't show
     // The rest of the lamps' light, from where most of it comes
     float3 l = normalize(toward + flat * 0.05);
     float nh = saturate(dot(n, normalize(l + view))), under = nh * nh * (a * a - 1) + 1;

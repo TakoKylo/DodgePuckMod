@@ -33,6 +33,8 @@ namespace Dodgeball
 
         // What it shows now.
         private static Area area;
+        private static Vector3 corner;
+        private static Bounds bounds;
         private static bool closing, blue;
 
         /// <summary>Where it is on the screen, when it is.</summary>
@@ -67,12 +69,16 @@ namespace Dodgeball
             bool isBlue = PlayerRegistry.LocalPlayer && PlayerRegistry.LocalPlayer.Team == PlayerTeam.Blue;
             var next = CourtView.AreaNow;
             bool moved = Mathf.Abs(next.Side - area.Side) > 0.1f || Mathf.Abs(next.Back - area.Back) > 0.1f || next.IsCircle != area.IsCircle;
-            if (moved || closes != closing || isBlue != blue)
+            // Competitive Adjustments can resize the arena, and what the map shows of it.
+            var end = Arena.OnFloor(Court.HalfWidth, Court.HalfLength);
+            if (moved || end != corner || map.Bounds != bounds || closes != closing || isBlue != blue)
             {
                 area = next;
+                corner = end;
+                bounds = map.Bounds;
                 closing = closes;
                 blue = isBlue;
-                foreach (var layer in new[] { lines, gone, edge }) layer.MarkDirtyRepaint();
+                foreach (var layer in new[] { floor, lines, gone, edge }) layer.MarkDirtyRepaint();
             }
             floor.style.opacity = SettingsManager.MinimapBackgroundOpacity;
             FollowWatched();
@@ -130,19 +136,21 @@ namespace Dodgeball
             var body = TeamCamera.Watching ? TeamCamera.Watching.PlayerBody : null;
             ring.style.display = body ? DisplayStyle.Flex : DisplayStyle.None;
             if (!body) return;
-            var at = On(edge.contentRect, body.transform.position.x, body.transform.position.z);
+            var at = On(edge.contentRect, body.transform.position);
             ring.style.translate = new Translate(at.x - RingSize / 2f, at.y - RingSize / 2f);
         }
 
         // ---- drawing ----
 
         /// <summary>The way the game places players on it: your own half is at the bottom.</summary>
-        private static Vector2 On(Rect rect, float x, float z)
+        private static Vector2 On(Rect rect, Vector3 at)
         {
             var bounds = map.Bounds;
             float turn = blue ? 1f : -1f;
-            return rect.center + new Vector2(-(turn * x + bounds.center.x) / bounds.size.x * rect.width, (turn * z + bounds.center.z) / bounds.size.z * rect.height);
+            return rect.center + new Vector2(-(turn * at.x + bounds.center.x) / bounds.size.x * rect.width, (turn * at.z + bounds.center.z) / bounds.size.z * rect.height);
         }
+
+        private static Vector2 On(Rect rect, Vector2 court) => On(rect, Arena.OnFloor(court.x, court.y));
 
         private static bool CanDraw(MeshGenerationContext context, out Rect rect)
         {
@@ -220,7 +228,7 @@ namespace Dodgeball
                 color.a = closing ? (byte)110 : (byte)60;
                 foreach (var corner in new[] { now[i], walls[i], walls[i + 1], now[i + 1] })
                 {
-                    var at = On(rect, corner.x, corner.y);
+                    var at = On(rect, corner);
                     mesh.SetNextVertex(new Vertex { position = new Vector3(at.x, at.y, Vertex.nearZ), tint = color });
                 }
             }
@@ -242,11 +250,11 @@ namespace Dodgeball
         private static void Trace(Painter2D painter, Rect rect, bool close, params Vector2[] points)
         {
             painter.BeginPath();
-            var last = On(rect, points[0].x, points[0].y);
+            var last = On(rect, points[0]);
             painter.MoveTo(last);
             for (int i = 1; i < points.Length; i++)
             {
-                var at = On(rect, points[i].x, points[i].y);
+                var at = On(rect, points[i]);
                 if ((at - last).sqrMagnitude < 0.01f) continue;    // a square corner of an area is many points in one place
                 painter.LineTo(at);
                 last = at;
