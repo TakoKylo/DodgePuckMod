@@ -28,6 +28,11 @@ namespace Dodgeball
             public Player Holder;
             public float HeldSince, CaughtAt = -1f;
             public readonly HashSet<Player> FromUp = new HashSet<Player>();
+            // To whose sticks, or the ball on them, it came as a shot, when it last did and whose shot it was.
+            public readonly Dictionary<Player, (float At, bool Sure, List<Player> Of)> Glances = new Dictionary<Player, (float, bool, List<Player>)>();
+            // Whose shot it was, and for whom, when it last came down to the floor.
+            public readonly Dictionary<Player, (bool Sure, List<Player> Of)> Landed = new Dictionary<Player, (bool, List<Player>)>();
+            public float LandedAt = -1f;
             public readonly List<string> Said = new List<string>();     // what Unity reported lately
 
             public void StickOn(Player player, float height)
@@ -38,7 +43,42 @@ namespace Dodgeball
                 Holder = player;
                 if (height > 0.15f) FromUp.Add(player); else FromUp.Remove(player);
                 Sticks[player] = now;
-                if (now - HeldSince >= 0.19f) CaughtAt = now;
+                if (now - HeldSince < 0.49f) return;
+                CaughtAt = now;
+                Glances.Clear();
+            }
+
+            /// <summary>Within a step or two there is no telling from outside what came first, or how high it was at the most.</summary>
+            public bool Unsure => JustNow.Count > 0 || Mathf.Abs(RiseBefore - Flight.Lift) < ShotChecks.Unsure;
+
+            /// <summary>Whose shot in the air it is for this player. Whoever is hit in the very step they shoot may have shot or not: surely leaves them out.</summary>
+            public List<Player> ShotOf(Player target, bool surely)
+            {
+                bool Clean(KeyValuePair<Player, float> stick) => CourtBefore <= stick.Value + (FromUp.Contains(stick.Key) ? 0f : Leeway);
+                bool WentOut(KeyValuePair<Player, float> stick) => surely && outAt.TryGetValue(stick.Key.NetworkObjectId, out float at) && Mathf.Abs(at - stick.Value) < 0.015f;
+                if (RiseBefore < Flight.Lift && !Unsure) return new List<Player>();
+                return Sticks.Where(s => s.Key && s.Key.Team != target.Team && Clean(s) && !WentOut(s) && (s.Key == Holder || CaughtAt < s.Value)).Select(s => s.Key).ToList();
+            }
+
+            /// <summary>It comes down to the floor.</summary>
+            public void Land()
+            {
+                Landed.Clear();
+                LandedAt = Time.fixedTime;
+                foreach (var player in PlayerRegistry.GetPlayers())
+                    if (player && ShotOf(player, false) is List<Player> of && of.Count > 0) Landed[player] = (!Unsure && ShotOf(player, true).Count > 0, of);
+            }
+
+            /// <summary>It is at this player's stick, or at the ball on it.</summary>
+            public void Glance(Player player)
+            {
+                if (GameModes.Selected is DodgeballGameMode mode && mode.IsOut(player)) return;
+                var of = ShotOf(player, false);
+                bool sure = !Unsure && ShotOf(player, true).Count > 0;
+                // It still is a shot when it came down right in front of them.
+                float down = Time.fixedTime - LandedAt;
+                if (!sure && down <= Flight.Approach + 0.015f && Landed.TryGetValue(player, out var landed)) (sure, of) = (landed.Sure && down <= Flight.Approach - 0.015f, landed.Of);
+                if (of.Count > 0) Glances[player] = (Time.fixedTime, sure, of);
             }
         }
 
@@ -75,7 +115,13 @@ namespace Dodgeball
             good = wrong = harmless = missed = ties = 0;
             if (watching) return;
             watching = true;
-            listener.Subscribe<PuckTouched>(touch => { if (touch.IsStick && touch.Puck) TrackOf(touch.Puck).StickOn(touch.Player, Height(touch.Puck)); });
+            listener.Subscribe<PuckTouched>(touch =>
+            {
+                if (!touch.IsStick || !touch.Puck || !touch.Player) return;
+                var track = TrackOf(touch.Puck);
+                track.Glance(touch.Player);
+                track.StickOn(touch.Player, Height(touch.Puck));
+            });
             Wire.Happened += happening =>
             {
                 if (happening.What == Happening.Revived) revived[happening.Subject] = Time.fixedTime;
@@ -117,10 +163,18 @@ namespace Dodgeball
             {
                 var track = TrackOf(ball);
                 Vector3 at = ball.Rigidbody.position, speed = ball.Rigidbody.linearVelocity;
-                string met = Met(ball, track, at, speed, step, balls);
+                string met = Met(ball, track, at, speed, step, balls, out var other);
+                // The ball on somebody's stick is as good as the stick.
+                var carrier = other && GameModes.Selected is DodgeballGameMode mode ? Flight.CarrierOf(other, mode) : null;
+                if (carrier) met = null;
                 // Within a step or two there is no telling from outside what came first.
                 while (track.JustNow.Count > 0 && track.JustNow.Peek() < Time.fixedTime - 1.5f * step) track.CourtBefore = track.JustNow.Dequeue();
                 track.RiseBefore = track.Rise;
+                if (met == "floor") { if (Time.fixedTime - track.CourtAt > 0.025f) track.Land(); }
+                else if (met != null) track.Landed.Clear();
+                if (carrier) track.Glance(carrier);
+                foreach (var player in PlayerRegistry.GetPlayers())
+                    if (player && player.Stick && ball.CollisionReporter.IsTouching(player.Stick.gameObject)) track.Glance(player);
                 track.Rise = met == "floor" ? 0f : Mathf.Max(track.Rise, Height(ball));
                 string said = track.Contacts.Take();
                 if (said != "" || met != null) track.Said.Add($"\n        {Time.fixedTime:F2} y={Height(ball):F3} v={track.Speed.ToString("F1")}->{speed.ToString("F1")} {(met != null ? "MET " + met + " " : "")}{said}");
@@ -144,8 +198,9 @@ namespace Dodgeball
         }
 
         /// <summary>What it came off or lies against, going by how it moves.</summary>
-        private static string Met(Puck ball, Track before, Vector3 at, Vector3 speed, float step, List<Puck> balls)
+        private static string Met(Puck ball, Track before, Vector3 at, Vector3 speed, float step, List<Puck> balls, out Puck otherBall)
         {
+            otherBall = null;
             // Right at a surface, or turned round where it can have been there within this step.
             bool Off(float was, float gap, float into, float outOf) =>
                 gap < 0.003f || (into > 0.3f && outOf > 0f && (gap < outOf * step + 0.01f || was < into * step + 0.01f));
@@ -164,6 +219,7 @@ namespace Dodgeball
             foreach (var other in balls)
             {
                 if (other == ball) continue;
+                otherBall = other;
                 var otherBefore = TrackOf(other);
                 var between = before.At - otherBefore.At;
                 float was = between.magnitude - 2f * Radius, apart = Vector3.Distance(at, other.Rigidbody.position) - 2f * Radius;
@@ -172,10 +228,10 @@ namespace Dodgeball
                 // When the physics looks a step ahead they turn round before they get to each other.
                 bool ahead = was < (before.Speed - otherBefore.Speed).magnitude * step + 0.01f && Vector3.Angle(jolt, between) < 45f;
                 // They push each other opposite ways. Two that come off the same stick or body go the same way,
-                // and one that only flies past another goes on as it was. So do two that brush past each other,
-                // but then they overlap.
-                if (apart < -0.003f || (apart < 0.003f && closing < 1f) || (Vector3.Dot(jolt, Jolt(otherBefore.Speed, otherSpeed)) < 0f && (ahead || apart < closing * step + 0.01f))) return "ball";
+                // and one that only flies past another, or brushes past it, goes on as it was.
+                if ((apart < 0.003f && closing < 1f) || (Vector3.Dot(jolt, Jolt(otherBefore.Speed, otherSpeed)) < 0f && (ahead || apart < closing * step + 0.01f))) return "ball";
             }
+            otherBall = null;
             return null;
         }
 
@@ -186,19 +242,24 @@ namespace Dodgeball
             if (!ball || !target || Managers.Game.Phase != GamePhase.Play && hit.What == Happening.HarmlessHit) return;
             var track = tracks[ball];
             float now = Time.fixedTime;
-            bool Clean(KeyValuePair<Player, float> stick) => track.CourtBefore <= stick.Value + (track.FromUp.Contains(stick.Key) ? 0f : Leeway);
-            // How high it was at the most also is something the two can see a bit differently.
-            bool tie = track.JustNow.Count > 0 || Mathf.Abs(track.RiseBefore - Flight.Lift) < Unsure, flew = track.RiseBefore >= Flight.Lift || tie;
+            bool tie = track.Unsure;
+            var of = track.ShotOf(target, hit.What == Happening.HarmlessHit);
+            // It came off their own stick just now: the same shot, whatever else it touched since.
+            float since = track.Glances.TryGetValue(target, out var glance) ? now - glance.At : float.MaxValue;
             string story = $"{Name(target)} at {hit.Where.ToString("F2")}, {track.Court} {now - track.CourtAt:F3} s ago, {track.RiseBefore:F2} m up since, sticks "
                 + string.Join(" ", track.Sticks.Where(s => s.Key && now - s.Value < 5f).Select(s => $"{Name(s.Key)} {now - s.Value:F3}"
-                    + (outAt.TryGetValue(s.Key.NetworkObjectId, out float wentOut) ? $" (out {wentOut - s.Value:F3} after)" : "")));
+                    + (outAt.TryGetValue(s.Key.NetworkObjectId, out float wentOut) ? $" (out {wentOut - s.Value:F3} after)" : "")))
+                + (since < 5f ? $", at their stick as a shot {since:F3} s ago" : "");
             if (hit.What == Happening.Hit)
             {
                 var shooter = Find(hit.Other);
-                if (flew && shooter && track.Sticks.TryGetValue(shooter, out float had) && Clean(new KeyValuePair<Player, float>(shooter, had)))
+                bool again = since <= Flight.Rebound + 0.015f && glance.Of.Contains(shooter);
+                if (shooter && (of.Contains(shooter) || again))
                 {
-                    if (tie) ties++;
+                    if (tie && !again) ties++;
                     else good++;
+                    if (again && track.CourtAt > glance.At) Log.Info("off their own stick and the " + track.Court + ": " + story);
+                    else if (again && of.Count == 0) Log.Info("off the floor and their own stick: " + story);
                 }
                 else
                 {
@@ -208,12 +269,10 @@ namespace Dodgeball
                 return;
             }
             bool protectedStill = revived.TryGetValue(hit.Subject, out float back) && now - back < 3f;
-            // Somebody hit in the very step they shoot hasn't shot any more.
-            bool WentOut(KeyValuePair<Player, float> stick) => outAt.TryGetValue(stick.Key.NetworkObjectId, out float at) && Mathf.Abs(at - stick.Value) < 0.015f;
-            bool Shot(KeyValuePair<Player, float> stick) => stick.Key && stick.Key.Team != target.Team && Clean(stick) && !WentOut(stick) && (stick.Key == track.Holder || track.CaughtAt < stick.Value);
-            if (flew && !protectedStill && track.Sticks.Any(Shot))
+            bool still = since <= Flight.Rebound + 0.015f, surely = still && glance.Sure && since <= Flight.Rebound - 0.015f;
+            if (!protectedStill && (of.Count > 0 || still))
             {
-                if (tie)
+                if (tie && !surely || of.Count == 0 && !surely)
                 {
                     ties++;
                     Log.Info("harmless, too close to call: " + story);
@@ -417,6 +476,225 @@ namespace Dodgeball
             Aim(45f, 0f);
             input.BladeAngleInput.ServerValue = 0;
             Log.Info("shots over");
+        }
+
+        /// <summary>On a ball: everything it really touches, in the order that happens.</summary>
+        private sealed class Way : MonoBehaviour
+        {
+            public Player Of;
+            // How high it was, how high it had been since the floor, and how fast it went on.
+            public readonly List<(char Thing, float When, float Height, float Rise, float Speed)> Met = new List<(char, float, float, float, float)>();
+            /// <summary>How far the first other ball it met was from their blade.</summary>
+            public float OffBlade = -1f;
+            private float rise;
+            private bool floor;
+
+            private void OnCollisionEnter(Collision collision) => Note(collision);
+            private void OnCollisionStay(Collision collision) => Note(collision);
+
+            private void Note(Collision collision)
+            {
+                if (!Flight.Reaches(collision, out float when)) return;
+                // A capital is somebody else's. An x is another ball it flew past so close that they touched, without a knock.
+                char thing = collision.gameObject.TryGetComponent<Stick>(out var stick) ? (stick.Player == Of ? 's' : 'S')
+                    : collision.gameObject.TryGetComponent<PlayerBody>(out var body) ? (body.Player == Of ? 'b' : 'B')
+                    : collision.gameObject.TryGetComponent<Puck>(out _) ? (collision.impulse.magnitude > 1e-4f ? 'o' : 'x') : collision.collider.gameObject.layer == LayerMask.NameToLayer("Ice") ? 'f' : 'w';
+                floor |= thing == 'f';
+                if (thing == 'o' && Of.Stick && OffBlade < 0f) OffBlade = Vector3.Distance(Of.Stick.BladeHandlePosition, collision.transform.position);
+                Met.Add((thing, Time.fixedTime + when, Height(GetComponent<Puck>()), rise, GetComponent<Rigidbody>().linearVelocity.magnitude));
+            }
+
+            public void StepOver()
+            {
+                rise = floor ? 0f : Mathf.Max(rise, Height(GetComponent<Puck>()));
+                floor = false;
+            }
+
+            /// <summary>Touches of the same thing are one as long as nothing else and no more than this lies between them.</summary>
+            public string Told(float from)
+            {
+                var said = new StringBuilder();
+                var all = Met.OrderBy(m => m.When).ToList();
+                for (int i = 0; i < all.Count;)
+                {
+                    int last = i;
+                    while (last + 1 < all.Count && all[last + 1].Thing == all[i].Thing && all[last + 1].When - all[last].When < 0.03f) last++;
+                    said.Append($" {all[i].Thing}:{(all[i].When - from) * 1000f:F0}:{(all[last].When - from) * 1000f:F0}:{last - i + 1}:{all[i].Height:F2}:{all[i].Rise:F2}:{all[last].Speed:F1}");
+                    i = last + 1;
+                }
+                return said.ToString();
+            }
+        }
+
+        /// <summary>On a ball: everything it touched lately and whose it was, for <see cref="Paths"/>.</summary>
+        private sealed class Trace : MonoBehaviour
+        {
+            private readonly List<(string What, float From, float To, float Height, float Rise)> met = new List<(string, float, float, float, float)>();
+            private float rise;
+            private bool floor;
+
+            private void OnCollisionEnter(Collision collision) => Note(collision);
+            private void OnCollisionStay(Collision collision) => Note(collision);
+
+            private void Note(Collision collision)
+            {
+                if (!Flight.Reaches(collision, out float when)) return;
+                string what = collision.gameObject.TryGetComponent<Stick>(out var stick) ? "stick/" + Name(stick.Player).Replace(' ', '/')
+                    : collision.gameObject.TryGetComponent<PlayerBody>(out var body) ? "body/" + Name(body.Player).Replace(' ', '/')
+                    : collision.gameObject.TryGetComponent<Puck>(out _) ? "ball" : collision.collider.gameObject.layer == LayerMask.NameToLayer("Ice") ? "floor" : "wall";
+                floor |= what == "floor";
+                Add(what, Time.fixedTime + when);
+            }
+
+            public void Add(string what, float when)
+            {
+                int same = met.FindLastIndex(m => m.What == what);
+                // The same thing a moment ago, with nothing in between.
+                if (same >= 0 && same == met.Count - 1 && when - met[same].To < 0.05f) met[same] = (what, met[same].From, when, met[same].Height, met[same].Rise);
+                else met.Add((what, when, when, Height(GetComponent<Puck>()), rise));
+                if (met.Count > 40) met.RemoveAt(0);
+            }
+
+            public void StepOver()
+            {
+                rise = floor ? 0f : Mathf.Max(rise, Height(GetComponent<Puck>()));
+                floor = false;
+            }
+
+            public string Told(float seconds) => string.Join(" ", met.Where(m => m.To > Time.fixedTime - seconds).OrderBy(m => m.From)
+                .Select(m => $"{m.What}:{(m.From - Time.fixedTime) * 1000f:F0}:{(m.To - Time.fixedTime) * 1000f:F0}:{m.Height:F2}:{m.Rise:F2}"));
+        }
+
+        /// <summary>For some seconds: each time a ball gets to somebody, everything it touched in the seconds before that and what was made of it.</summary>
+        public static IEnumerator Paths(float seconds)
+        {
+            Trace On(Puck ball) => ball.TryGetComponent<Trace>(out var trace) ? trace : ball.gameObject.AddComponent<Trace>();
+            void Say(Puck ball, Player who, Player shooter)
+            {
+                var mode = GameModes.Selected as DodgeballGameMode;
+                Log.Info($"path: {Name(who)} {(shooter ? "OUT" : "harmless")} {Managers.Game.Phase} {ball.VelocityBeforeCollisions.magnitude:F1} m/s | {On(ball).Told(3f)}");
+            }
+            void Thrown(PuckTouched touch)
+            {
+                // Bots throw without touching it.
+                if (touch.IsStick && touch.Puck && touch.Player && touch.Player.IsBot) On(touch.Puck).Add("touch/" + Name(touch.Player).Replace(' ', '/'), Time.fixedTime);
+            }
+            var listening = new EventListener();
+            listening.Subscribe<PuckTouched>(Thrown);
+            DodgeballGameMode.Judged += Say;
+            for (float until = Time.time + seconds; Time.time < until;)
+            {
+                yield return new WaitForFixedUpdate();
+                foreach (var ball in PuckRegistry.GetPucks())
+                    if (ball && !ball.IsReplay) On(ball).StepOver();
+            }
+            DodgeballGameMode.Judged -= Say;
+            listening.Dispose();
+            foreach (var ball in PuckRegistry.GetPucks())
+                if (ball && ball.TryGetComponent<Trace>(out var trace)) Object.Destroy(trace);
+            Log.Info("paths over");
+        }
+
+        /// <summary>On the floor, right in front of their blade.</summary>
+        public static Vector3 AtBlade(Player player)
+        {
+            var blade = player.Stick.BladeHandlePosition;
+            var at = blade + Vector3.ProjectOnPlane(blade - player.PlayerBody.transform.position, Vector3.up).normalized * (Radius + 0.35f);
+            at.y = Radius + FloorY;
+            return at;
+        }
+
+        /// <summary>
+        /// Shots of the other team at the player, who has a real stick in front of them, every time held or
+        /// moved differently. One line for each: what the ball touched on its way, in ms from the shot, and
+        /// what was made of it when it got to the player.
+        /// </summary>
+        public static IEnumerator Block(Player player, float seconds, int seed, float carrying)
+        {
+            var random = new System.Random(seed);
+            float Any(float from, float to) => from + (float)random.NextDouble() * (to - from);
+            bool Often(float part) => random.NextDouble() < part;
+            if (!player.PlayerBody) yield break;
+            var home = player.PlayerBody.transform.position;
+            var input = player.PlayerInput;
+            void Aim(float down, float yaw) => input.StickRaycastOriginAngleInput.ServerValue = VectorMath.Vector2Clamp(new Vector2(down, yaw), input.MinimumStickRaycastOriginAngle, input.MaximumStickRaycastOriginAngle);
+            for (float until = Time.time + seconds; Time.time < until;)
+            {
+                var shooter = PlayerRegistry.GetPlayers().FirstOrDefault(p => p && p.PlayerBody && p.Team != player.Team && PlayerUtils.IsPlayingTeam(p.Team));
+                if (!player || !player.PlayerBody || !player.Stick || !shooter) yield break;
+                var body = player.PlayerBody.transform;
+                // Mostly with the blade on the floor, as people hold it, or else raised to meet the ball.
+                bool onFloor = Often(0.6f), carries = onFloor && Often(carrying), moves = !carries && Often(0.5f), glides = !carries && Often(0.4f);
+                float down = onFloor ? Any(42f, 64f) : Any(-10f, 40f), yaw = Any(-45f, 45f), sweep = Any(0.1f, 0.4f);
+                float downTo = !moves ? down : onFloor ? Any(42f, 64f) : Any(-10f, 40f), yawTo = moves ? Any(-55f, 55f) : yaw;
+                input.BladeAngleInput.ServerValue = (sbyte)random.Next(-4, 5);
+                Aim(down, yaw);
+                yield return new WaitForSeconds(0.35f);
+                if (!player || !player.PlayerBody || !player.Stick) yield break;
+
+                Puck ball = null, own = null;
+                if (carries)
+                {
+                    // A ball of their own on the stick, as people have who are about to shoot.
+                    EventManager.Trigger(new PuckSpawnRequested(AtBlade(player), Quaternion.identity, false, puck => own = puck));
+                    yield return new WaitForSeconds(0.25f);
+                }
+                // Half of them as the bots shoot: from the floor, at the middle of the body.
+                bool asBots = Often(0.5f), atStick = !asBots && Often(0.7f);
+                var from = body.position + Quaternion.AngleAxis(Any(-20f, 20f), Vector3.up) * body.forward * (asBots ? Any(5f, 20f) : Any(3f, 12f));
+                from.x = Mathf.Clamp(from.x, 1f - Court.HalfWidth, Court.HalfWidth - 1f);
+                from.y = asBots || Often(0.3f) ? Radius + FloorY : Any(0.4f, 1.6f);
+                EventManager.Trigger(new PuckSpawnRequested(from, Quaternion.identity, false, puck => ball = puck));
+                if (!ball) continue;
+                bool atBall = own && Often(0.5f);
+                var aim = atBall ? own.transform.position + new Vector3(Any(-0.2f, 0.2f), Any(0f, 0.5f), 0f) : atStick ? Vector3.Lerp(player.Stick.BladeHandlePosition, player.Stick.ShaftHandlePosition, Any(0f, 0.7f)) + new Vector3(Any(-0.2f, 0.2f), Any(-0.1f, 0.3f), 0f)
+                    : body.position + new Vector3(Any(-0.4f, 0.4f), 0.9f, 0f);
+                float pace = asBots ? Any(17f, 24f) : Any(10f, 27f), time = (aim - from).magnitude / pace;
+                var glide = Vector3.zero;
+                if (glides)
+                {
+                    // Always back towards where they stood at first.
+                    glide = Vector3.ClampMagnitude(home + new Vector3(Any(-3f, 3f), 0f, Any(-3f, 3f)) - body.position, 3f).normalized * Any(2f, 7f);
+                    player.PlayerBody.Rigidbody.linearVelocity = glide;
+                    if (asBots) aim += glide * time;
+                }
+                var way = Vector3.ClampMagnitude(Arc(ball, aim - from, pace), 29f);
+                float start = Time.fixedTime, sweepAt = start + time - Any(0f, sweep);
+                Flight.Throw(ball, shooter, way);
+                var path = ball.gameObject.AddComponent<Way>();
+                path.Of = player;
+                string judged = "";
+                void Hear(Puck puck, Player who, Player thrower)
+                {
+                    if (puck == ball && who == player) judged += $" {(Time.fixedTime - start) * 1000f:F0}:{(thrower ? "OUT" : "harmless")}";
+                }
+                DodgeballGameMode.Judged += Hear;
+                for (float end = start + time + 1.5f, gone = 0f; Time.fixedTime < end;)
+                {
+                    yield return new WaitForFixedUpdate();
+                    if (!ball || !player || !player.PlayerBody) break;
+                    path.StepOver();
+                    float part = Mathf.Clamp01((Time.fixedTime - sweepAt) / sweep);
+                    Aim(Mathf.Lerp(down, downTo, part), Mathf.Lerp(yaw, yawTo, part));
+                    // Until a moment after it got to them, or until it is clearly on its way elsewhere.
+                    if (path.Met.Any(m => m.Thing == 'b')) end = Mathf.Min(end, Time.fixedTime + 0.05f);
+                    var apart = Vector3.ProjectOnPlane(ball.transform.position - body.position, Vector3.up);
+                    bool leaves = Time.fixedTime > start + 0.1f && apart.magnitude > 1.2f && Vector3.Dot(apart, ball.Rigidbody.linearVelocity - player.PlayerBody.Rigidbody.linearVelocity) > 0f;
+                    gone = leaves ? gone + Time.fixedDeltaTime : 0f;
+                    if (gone > 0.25f) break;
+                }
+                DodgeballGameMode.Judged -= Hear;
+                if (ball)
+                {
+                    if (path.Met.Any(m => m.Thing == 'b'))
+                        Log.Info($"block: {Name(player)} {(asBots ? "bot's" : atStick ? "at the stick" : "at the body")} from {(from - body.position).magnitude:F0} m, {from.y - Radius - FloorY:F2} up, doing {way.magnitude:F1}, {(carries ? "with a ball" : onFloor ? "blade on the floor" : "raised")} {down:F0},{yaw:F0}{(moves ? $" to {downTo:F0},{yawTo:F0} in {sweep:F2}" : "")}{(glides ? $", gliding {glide.magnitude:F0}" : "")}{(path.OffBlade >= 0f ? $", that ball {path.OffBlade:F2} from the blade" : "")} |{path.Told(start)} |{judged}");
+                    EventManager.Trigger(new PuckDespawnRequested(ball));
+                }
+                if (own) EventManager.Trigger(new PuckDespawnRequested(own));
+            }
+            Aim(45f, 0f);
+            input.BladeAngleInput.ServerValue = 0;
+            Log.Info("block over");
         }
 
         /// <summary>On a ball: what it really knocked against, for <see cref="Listen"/>.</summary>

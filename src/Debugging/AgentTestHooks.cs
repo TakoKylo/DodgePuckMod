@@ -30,11 +30,14 @@ namespace Dodgeball
             ["style"] = "[name filter] meshes (vertices, triangles) and material values of the arena",
             ["throw"] = "x y z vx vy vz: a ball thrown by the player from there, at that velocity",
             ["follow"] = "x y z vx vy vz [and the same for a second ball]: tells everything the first one touches for a second",
-            ["touch"] = "[seconds, speed]: the player gets a stick on the ball that was thrown last, keeps it there that long, and it goes on that much slower (0.5 is half)",
+            ["touch"] = "[seconds, speed, after]: the player gets a stick on the ball that was thrown last, keeps it there that long, and it goes on that much slower (0.5 is half). With after: that many seconds after it next comes down to the floor",
             ["tidy"] = "takes all balls away",
             ["early"] = "/command [arguments]: the player types it as someone in the game does, so that it runs right before a physics step",
             ["swing"] = "pitch from to seconds [blade x y z lift]: a real shot, the player swings their stick at a ball in front of them",
             ["shots"] = "seconds [seed]: the player shoots with their stick, every time differently, and it says what each ball does after it",
+            ["carry"] = "pitch yaw: the player holds their stick like that and gets a ball on it",
+            ["block"] = "seconds [seed, how often with a ball on their stick]: the other team shoots at the player, who holds or moves their stick differently every time, and it says what each ball touched and whether it counted",
+            ["paths"] = "seconds: each time a ball gets to somebody, everything it touched in the three seconds before",
             ["listen"] = "seconds [every so many updates]: whether a client would hear every knock of the balls, and against what",
             ["check"] = "from now on says of every hit whether the ball had bounced, going by how it moved",
             ["checked"] = "how many there were so far",
@@ -69,10 +72,16 @@ namespace Dodgeball
                     break;
                 case "touch":
                     if (!thrown) break;
-                    Log.Info($"touched the ball at {thrown.transform.position} doing {thrown.VelocityBeforeCollisions.magnitude:F1}");
                     var hold = Numbers(args);
-                    if (hold.Length > 1) thrown.Rigidbody.linearVelocity *= hold[1];
-                    Runner.Run(KeepStickOn(thrown, player, hold.Length > 0 ? hold[0] : 0f));
+                    var touched = thrown;
+                    void Touch()
+                    {
+                        Log.Info($"touched the ball at {touched.transform.position} doing {touched.VelocityBeforeCollisions.magnitude:F1}");
+                        if (hold.Length > 1) touched.Rigidbody.linearVelocity *= hold[1];
+                        Runner.Run(KeepStickOn(touched, player, hold.Length > 0 ? hold[0] : 0f));
+                    }
+                    if (hold.Length > 2) Runner.Run(AfterFloor(touched, hold[2], Touch));
+                    else Touch();
                     break;
                 case "tidy":
                     foreach (var ball in PuckRegistry.GetPucks().ToList()) EventManager.Trigger(new PuckDespawnRequested(ball));
@@ -87,6 +96,16 @@ namespace Dodgeball
                     var shots = Numbers(args);
                     Runner.Run(ShotChecks.Shots(player, shots[0], shots.Length > 1 ? (int)shots[1] : 1));
                     break;
+                case "carry":
+                    var pose = Numbers(args);
+                    player.PlayerInput.StickRaycastOriginAngleInput.ServerValue = new Vector2(pose[0], pose[1]);
+                    Runner.Run(GiveBall(player));
+                    break;
+                case "block":
+                    var block = Numbers(args);
+                    Runner.Run(ShotChecks.Block(player, block[0], block.Length > 1 ? (int)block[1] : 1, block.Length > 2 ? block[2] : 0f));
+                    break;
+                case "paths": Runner.Run(ShotChecks.Paths(Numbers(args)[0])); break;
                 case "listen":
                     var listen = Numbers(args);
                     Runner.Run(ShotChecks.Listen(listen[0], listen.Length > 1 ? (int)listen[1] : 1));
@@ -254,6 +273,27 @@ namespace Dodgeball
                 yield return new WaitForFixedUpdate();
             }
             while (Time.fixedTime < until);
+        }
+
+        /// <summary>When it turns round at the floor, and then so much later. A touch counts from the next step on.</summary>
+        private static System.Collections.IEnumerator AfterFloor(Puck ball, float seconds, System.Action then)
+        {
+            float landed = -1f, speed = 0f;
+            while (landed < 0f || Time.fixedTime - landed < seconds - 0.015f)
+            {
+                yield return new WaitForFixedUpdate();
+                if (!ball) yield break;
+                if (landed < 0f && speed < 0f && ball.Rigidbody.linearVelocity.y >= 0f) landed = Time.fixedTime;
+                speed = ball.Rigidbody.linearVelocity.y;
+            }
+            then();
+        }
+
+        private static System.Collections.IEnumerator GiveBall(Player player)
+        {
+            yield return new WaitForSeconds(0.5f);
+            if (player && player.Stick)
+                EventManager.Trigger(new PuckSpawnRequested(ShotChecks.AtBlade(player), Quaternion.identity, false, null));
         }
 
         private static Puck thrown;

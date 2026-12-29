@@ -8,7 +8,7 @@
     <RootNamespace>Dodgeball</RootNamespace>
     <LangVersion>latest</LangVersion>
     <!-- Raise it with every version that goes out: when two copies are on, the newest one runs (OneCopy.cs). -->
-    <Version>2.3.0</Version>
+    <Version>2.3.1</Version>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
 

@@ -9,7 +9,7 @@ It's on the Workshop as [Dodgeball](https://steamcommunity.com/sharedfiles/filed
 Server and players need the mod. Set `"gameMode": "dodgeball"` in the server's `server_config.json`, or type `/mode dodgeball` while it runs. In any other mode the mod only adds `/mode`.
 
 - Only balls in the air count. Once a ball has touched the floor, a wall, a goal or another ball, it's harmless until somebody shoots it again. So is a shot that never gets 10 cm off the floor. The dangerous ones have a trail.
-- A stick doesn't save you: if the shot comes off it and still hits you, you're out. Catching the ball on your stick stops it.
+- A stick doesn't save you: if a shot comes off your stick, or off the ball you have on it, and then hits you, you're out, even if it brushes the floor right before or after that. Only catching it helps: keep it on your stick for half a second.
 - Cross the centre line or your back line and you're out.
 - Every goal your team scores brings back the teammate who has been out the longest. Those shots may bounce.
 - Whoever is out falls over and then watches their team. Left and right click switch between players.

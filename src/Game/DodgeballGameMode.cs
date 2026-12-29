@@ -10,7 +10,7 @@ namespace Dodgeball
     /// A match is a series of rounds. Get hit by a ball an opponent shot that hasn't bounced yet, or cross
     /// the centre line or your back line, and you are out: you watch until a teammate scores in the other
     /// team's goal, which brings back whoever has been out the longest. Getting your stick on a shot
-    /// doesn't stop it, but tip it into your own net and whoever shot it is out. The last team with
+    /// doesn't save you, but tip it into your own net and whoever shot it is out. The last team with
     /// someone standing takes the round. If the clock runs out first it is sudden death: nobody comes
     /// back, and the court closes in, first from behind up to the dotted lines and then from all around,
     /// until only the centre circle is left.
@@ -422,7 +422,7 @@ namespace Dodgeball
         private void JudgeTouches()
         {
             foreach (var puck in PuckRegistry.GetPucks())
-                if (puck && puck.TryGetComponent<Flight>(out var flight)) flight.Step(this);
+                if (puck && puck.TryGetComponent<Flight>(out var flight)) flight.Step(this, Config.minimumHitSpeed, Config.friendlyFire);
         }
 
         /// <summary>Lets everyone see which balls are dangerous: those have a trail.</summary>
@@ -436,12 +436,16 @@ namespace Dodgeball
             Wire.Publish(live);
         }
 
+        /// <summary>For the checks: a ball has come to somebody's body, and whose shot it was if it counts.</summary>
+        internal static event System.Action<Puck, Player, Player> Judged;
+
         /// <summary>A ball has come to somebody's body: are they out?</summary>
         internal void JudgeTouch(Puck puck, Flight flight, Touch touch)
         {
             var player = touch.Player;
             if (!player || IsOut(player)) return;
             var thrower = flight.ShooterAt(touch, Config.minimumHitSpeed, Config.friendlyFire);
+            Judged?.Invoke(puck, player, thrower);
             if (!thrower || GameManager.Phase != GamePhase.Play || IsProtected(player))
             {
                 // The ball's own speed: skating into one that is lying there makes no sound.
