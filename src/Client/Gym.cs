@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -24,19 +23,15 @@ namespace Dodgeball
         /// <summary>Puts the gym up. False if that can't be done: its file is missing, or the graphics card can't draw it.</summary>
         public static bool PutUp(Transform parent, Court court)
         {
-            string path = Plugin.File("gym", "gym.bundle");
-            var bundle = IsWhole(path) ? AssetBundle.LoadFromFile(path) : null;
-            if (!bundle)
-            {
-                Log.Warn("no gym, or a damaged one, at " + path);
-                return false;
-            }
+            var bundle = Bundle.Open("gym", "gym.bundle");
+            if (!bundle) return false;
             var prefab = bundle.LoadAllAssets<GameObject>().FirstOrDefault();
             bundle.Unload(false);
             if (!prefab) return false;
 
             loaded.Add(prefab);
             bool drawable = true;
+            Texture mirror = null;
             foreach (var renderer in prefab.GetComponentsInChildren<MeshRenderer>(true))
             {
                 var material = renderer.sharedMaterial;
@@ -46,6 +41,7 @@ namespace Dodgeball
                 foreach (int picture in material.GetTexturePropertyNameIDs()) loaded.Add(material.GetTexture(picture));
                 drawable &= material.shader.isSupported;
                 if (renderer.name != "Floor") continue;
+                mirror = material.GetTexture("_Mirror");
                 material.SetFloat("_BackLine", court.BackLine);
                 material.SetFloat("_DottedLine", court.DottedLine);
             }
@@ -56,39 +52,17 @@ namespace Dodgeball
                 return false;
             }
 
+            Ball.Reflect(mirror);
             var gym = Object.Instantiate(prefab, parent, false);
             hands.AddRange(gym.GetComponentsInChildren<Transform>().Where(part => part.name == "Hour" || part.name == "Minute"));
             minute = -1;
             return true;
         }
 
-        /// <summary>
-        /// Whether the file is there with all of its bytes. One that was cut off, by a full disk for instance,
-        /// would take the whole game down.
-        /// </summary>
-        private static bool IsWhole(string path)
-        {
-            try
-            {
-                using var file = File.OpenRead(path);
-                var start = new byte[80];
-                if (file.Read(start, 0, 64) < 64) return false;
-                // "UnityFS", a number, two names that end with a zero, and then how long the file is
-                int at = 12;
-                for (int name = 0; name < 2; name++) at = Array.IndexOf(start, (byte)0, at) + 1;
-                long length = 0;
-                for (int i = 0; i < 8; i++) length = length << 8 | start[at + i];
-                return length == file.Length;
-            }
-            catch (IOException)
-            {
-                return false;
-            }
-        }
-
         /// <summary>Frees the memory. What was put up has to be gone already.</summary>
         public static void TakeDown()
         {
+            Ball.Reflect(null);
             hands.Clear();
             foreach (var thing in loaded)
                 if (thing) Object.DestroyImmediate(thing, true);

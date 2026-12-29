@@ -8,13 +8,13 @@ It's on the Workshop as [Dodgeball](https://steamcommunity.com/sharedfiles/filed
 
 Server and players need the mod. Set `"gameMode": "dodgeball"` in the server's `server_config.json`, or type `/mode dodgeball` while it runs. In any other mode the mod only adds `/mode`.
 
-- Only balls in the air count. Once a ball has touched the floor, a wall, a goal or another ball, it's harmless until somebody shoots it again. The dangerous ones have a trail.
+- Only balls in the air count. Once a ball has touched the floor, a wall, a goal or another ball, it's harmless until somebody shoots it again. So is a shot that never gets 10 cm off the floor. The dangerous ones have a trail.
 - A stick doesn't save you: if the shot comes off it and still hits you, you're out. Catching the ball on your stick stops it.
 - Cross the centre line or your back line and you're out.
 - Every goal your team scores brings back the teammate who has been out the longest. Those shots may bounce.
 - Whoever is out falls over and then watches their team. Left and right click switch between players.
 - Tip an opponent's shot into your own net and they're out.
-- When the clock runs out it's sudden death: nobody comes back, the back lines close in to the dotted lines and stop, then everything closes in to the centre circle until one team has nobody left.
+- When the clock runs out it's sudden death: nobody comes back, the back lines close in to the dotted lines and stop, then everything closes in to the centre circle until one team has nobody left. A countdown shows when the next zone closes in.
 
 ### Commands
 
@@ -66,9 +66,12 @@ Raise `<Version>` in the csproj with every version that goes out: when someone h
 
 - `src`: the mod, server and client in one. `Game` has the rules, `Client` everything on the screen, `Net` what the server tells the players, `Modes` the `/mode` command. `Debugging` only does something on a test server.
 - `assets`: the gym, the ball and the sounds
-- `tools/gym`: what the gym is made with ([how](tools/gym/README.md))
+- `tools/gym`: what the gym and the ball are made with ([how](tools/gym/README.md))
+- `tools/sounds`: what the sounds are made with ([how](tools/sounds/README.md))
 - `legacy`: the first version of the mod, for game build B202. Not compiled, only for reference.
 
 ## Credits
 
-The wood of the floor is from Ponce's Dodgeball Court. The gym's other textures are made from pictures by [ambientCG](https://ambientcg.com).
+The wood of the floor is from Ponce's Dodgeball Court. The other textures, of the gym and the ball, are made from pictures by [ambientCG](https://ambientcg.com).
+
+The sounds are cut from recordings on [Freesound](https://freesound.org) that their authors gave away (CC0): craigsmith, impulse94, alienistcog, yfjesse, amsaenz03, bmacphail, 16HPanskaResatko_Matej, MuteLoops and Shakedown_M. [Which ones](tools/sounds/README.md)

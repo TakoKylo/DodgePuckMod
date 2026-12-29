@@ -6,9 +6,10 @@ using UnityEngine.UIElements;
 namespace Dodgeball
 {
     /// <summary>
-    /// What dodgeball adds to the screen: who is still standing (a dot per player under the scoreboard),
-    /// who put whom out and how (top right), and a card with the round news and what being out means for
-    /// you. All of it is on the glass of the game's own toasts, and the news about players are toasts.
+    /// What dodgeball adds to the screen: who is still standing (a dot per player under the scoreboard), in
+    /// sudden death when the next zone closes in (under that), who put whom out and how (top right), and a
+    /// card with the round news and what being out means for you. All of it is on the glass of the game's
+    /// own toasts, and the news about players are toasts.
     /// </summary>
     internal static class Hud
     {
@@ -20,14 +21,16 @@ namespace Dodgeball
         private const int FeedSize = 13, HowSize = 11, TitleSize = 15, DetailSize = 12;
         private const int LongestName = 16;
         private const float DotSize = 9f, DotGap = 2f;
+        private const int HurryAt = 5;              // seconds before the next zone
 
         private static readonly Color Warning = new Color(1f, 0.83f, 0.3f);
         private static readonly Color Quiet = new Color(0.85f, 0.86f, 0.88f);
 
-        private static VisualElement root, blueDots, redDots, dots, feed, card, cardGlass;
+        private static VisualElement root, blueDots, redDots, dots, countdown, countdownGlass, feed, card, cardGlass;
         private static readonly List<Toast> lines = new List<Toast>();
-        private static Label title, detail, hint;
+        private static Label title, detail, hint, seconds;
         private static string dotsShown;
+        private static int secondsShown;
         private static float feedRight;
 
         private static string news, newsDetail;
@@ -54,6 +57,7 @@ namespace Dodgeball
             Show(root, on);
             if (!on) return;
             ShowDots();
+            ShowCountdown();
             ShowCard();
             PlaceFeed();
         }
@@ -65,6 +69,7 @@ namespace Dodgeball
             root?.RemoveFromHierarchy();
             root = null;
             dotsShown = null;
+            secondsShown = 0;
             newsUntil = outUntil = 0f;
         }
 
@@ -225,6 +230,18 @@ namespace Dodgeball
             }
         }
 
+        // ---- the next zone ----
+
+        private static void ShowCountdown()
+        {
+            int left = SuddenDeathClock.UntilNextZone;
+            Show(countdown, left > 0);
+            if (left == 0 || left == secondsShown) return;
+            secondsShown = left;
+            seconds.text = $"{left / 60}:{left % 60:00}";
+            Glass.SetTone(countdownGlass, left <= HurryAt ? ToastTone.Error : ToastTone.Warning);
+        }
+
         // ---- what it means for you ----
 
         private static void ShowCard()
@@ -326,6 +343,18 @@ namespace Dodgeball
             both.Add(redDots);
             glass.Add(both);
             dots.Add(outer);
+
+            countdown = Centred(root);
+            countdown.style.top = 148;
+            countdownGlass = Glass.Panel(out outer, 4, 10);
+            countdownGlass.style.flexDirection = FlexDirection.Row;
+            countdownGlass.style.alignItems = Align.Center;
+            Text(countdownGlass, FeedSize).text = "NEXT ZONE CLOSES IN";
+            seconds = Text(countdownGlass, TitleSize);
+            seconds.style.color = Warning;
+            seconds.style.marginLeft = 8;
+            seconds.style.minWidth = 32;        // so that the rest stays where it is
+            countdown.Add(outer);
 
             feed = new VisualElement();
             feed.style.position = Position.Absolute;

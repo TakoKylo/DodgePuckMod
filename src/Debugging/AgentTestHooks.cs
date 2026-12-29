@@ -34,6 +34,8 @@ namespace Dodgeball
             ["tidy"] = "takes all balls away",
             ["early"] = "/command [arguments]: the player types it as someone in the game does, so that it runs right before a physics step",
             ["swing"] = "pitch from to seconds [blade x y z lift]: a real shot, the player swings their stick at a ball in front of them",
+            ["shots"] = "seconds [seed]: the player shoots with their stick, every time differently, and it says what each ball does after it",
+            ["listen"] = "seconds [every so many updates]: whether a client would hear every knock of the balls, and against what",
             ["check"] = "from now on says of every hit whether the ball had bounced, going by how it moved",
             ["checked"] = "how many there were so far",
             ["storm"] = "seconds [shots per second, seed]: all kinds of shots at everyone",
@@ -80,6 +82,14 @@ namespace Dodgeball
                     var v = Numbers(args);
                     float Number(int i, float otherwise) => i < v.Length ? v[i] : otherwise;
                     Runner.Run(ShotChecks.Swing(player, v[0], v[1], v[2], v[3], (int)Number(4, 0f), new Vector3(Number(5, 0f), Number(6, 0f), Number(7, 1.6f)), Number(8, 0f)));
+                    break;
+                case "shots":
+                    var shots = Numbers(args);
+                    Runner.Run(ShotChecks.Shots(player, shots[0], shots.Length > 1 ? (int)shots[1] : 1));
+                    break;
+                case "listen":
+                    var listen = Numbers(args);
+                    Runner.Run(ShotChecks.Listen(listen[0], listen.Length > 1 ? (int)listen[1] : 1));
                     break;
                 case "check": ShotChecks.Watch(); break;
                 case "checked": ShotChecks.Sum(); break;
@@ -254,6 +264,7 @@ namespace Dodgeball
             {
                 thrown = puck;
                 Flight.Throw(puck, player, new Vector3(v[3], v[4], v[5]));
+                ShotChecks.Thrown(puck, player);
                 then?.Invoke(puck);
             }));
         }

@@ -20,3 +20,7 @@ tools/gym/unity/Temp/
 tools/gym/unity/UserSettings/
 tools/gym/unity/Assets/Gym/Made*
 tools/gym/unity/Assets/Gym/Textures*
+
+# tools/sounds: the recordings (its README says where to get them) and what comes out
+tools/sounds/sources/
+tools/sounds/out/

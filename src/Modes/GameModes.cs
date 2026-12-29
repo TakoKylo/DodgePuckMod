@@ -108,6 +108,7 @@ namespace Dodgeball
             if (!Manager || !game || !server || !NetworkManager.Singleton.IsServer || !Manager.Level || !Exists(name)) return false;
 
             string previous = Current;
+            CancelVotes();
             game.Server_StopSlowMotion();
             DisableMethod.Invoke(Manager, null);
             // The next mode only sets itself up when the phase changes, and it also starts in warmup.
@@ -118,6 +119,15 @@ namespace Dodgeball
             EnableMethod.Invoke(Manager, null);
             Log.Info($"game mode changed from {previous ?? "none"} to {name}");
             return true;
+        }
+
+        /// <summary>
+        /// A vote belongs to the mode it was started in. One to start the game that passed after a change would
+        /// start it in the mode that is off by then.
+        /// </summary>
+        private static void CancelVotes()
+        {
+            foreach (var name in VoteRegistry.Votes.Select(vote => vote.Name.ToString()).Distinct().ToList()) Managers.Vote.Server_CancelVotes(name);
         }
 
         /// <summary>Switches at the start of the next frame, once the running mode has finished what it is doing.</summary>

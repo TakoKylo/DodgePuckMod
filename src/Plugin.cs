@@ -25,9 +25,11 @@ namespace Dodgeball
                 // With the version, so that another copy that goes off takes only its own patches with it.
                 harmony = new Harmony(Id + " " + Version);
                 harmony.PatchAll(typeof(Plugin).Assembly);
+                People.Patch(harmony);
                 Runner.Create();
                 Runner.Ticked += OneCopy.Tick;
                 Runner.Ticked += Wire.Tick;
+                Runner.Ticked += People.Tick;
                 if (!ApplicationManager.IsDedicatedGameServer) ClientSide.Start();
                 GameModes.Register(DodgeballGameMode.ModeName, new DodgeballGameMode());
                 Log.Info("enabled, version " + Version);

@@ -3,18 +3,16 @@ using UnityEngine.Rendering;
 
 namespace Dodgeball
 {
-    /// <summary>Makes a puck look like a dodgeball. It has a trail for as long as it can put someone out.</summary>
+    /// <summary>Makes a puck look and sound like a dodgeball. It has a trail for as long as it can put someone out.</summary>
     internal sealed class BallView : MonoBehaviour
     {
         private const string PuckMesh = "puck";
-
-        private static Mesh mesh;
-        private static float meshRadius;
 
         private Puck puck;
         private Renderer original;
         private GameObject ball;
         private TrailRenderer trail;     // on its own object, as it would be outlined with the ball
+        private Knocks knocks;
 
         public static void Dress(Puck puck)
         {
@@ -27,12 +25,6 @@ namespace Dodgeball
                 if (puck && puck.TryGetComponent<BallView>(out var view)) Destroy(view);
         }
 
-        public static void Clean()
-        {
-            if (mesh) Destroy(mesh);
-            mesh = null;
-        }
-
         private void Awake()
         {
             puck = GetComponent<Puck>();
@@ -41,16 +33,8 @@ namespace Dodgeball
             HidePuck();
 
             float radius = Wire.State.Court.BallRadius;
-            if (!mesh || meshRadius != radius)
-            {
-                Clean();
-                mesh = Model(radius).ToMesh("Dodgeball");
-                meshRadius = radius;
-            }
             // The puck's own layer, which is what the outline and silhouette options look for.
-            var renderer = Look.Place(transform, "Dodgeball", mesh, Look.Picture("ball.png"), original ? original.gameObject.layer : gameObject.layer);
-            renderer.shadowCastingMode = ShadowCastingMode.On;
-            ball = renderer.gameObject;
+            ball = Ball.Make(transform, radius, original ? original.gameObject.layer : gameObject.layer, puck.NetworkObjectId);
 
             trail = new GameObject("Dodgeball Trail").AddComponent<TrailRenderer>();
             trail.transform.SetParent(transform, false);
@@ -63,9 +47,21 @@ namespace Dodgeball
             trail.endColor = new Color(1f, 0.93f, 0.8f, 0f);
             trail.shadowCastingMode = ShadowCastingMode.Off;
             trail.emitting = false;
+
+            knocks = Knocks.Of(puck);
         }
 
-        private void Update() => trail.emitting = Wire.IsLive(puck);
+        private void Update()
+        {
+            trail.emitting = Wire.IsLive(puck);
+            knocks?.Tick();
+        }
+
+        // Whoever hosts the game gets no updates of it: there it is the ball itself.
+        private void FixedUpdate()
+        {
+            if (knocks != null && puck.IsServer) knocks.Moved(puck.Rigidbody.position, puck.Rigidbody.linearVelocity, Time.fixedTimeAsDouble);
+        }
 
         // Late, so that it comes after what other mods did in this frame.
         private void LateUpdate() => HidePuck();
@@ -82,17 +78,10 @@ namespace Dodgeball
 
         private void OnDestroy()
         {
+            knocks?.Forget();
             if (original) original.enabled = true;
             if (ball) Destroy(ball);
             if (trail) Destroy(trail.gameObject);
-        }
-
-        /// <summary>The weave all over, and the seam where the two halves of the mould met, so you can see it spin.</summary>
-        internal static Solid Model(float radius)
-        {
-            var model = new Solid();
-            model.WrappedBall(new Color(1.3f, 1.3f, 1.3f), radius, 10, 6f, new Color(0.35f, 0.33f, 0.33f), 0.035f);
-            return model;
         }
     }
 }

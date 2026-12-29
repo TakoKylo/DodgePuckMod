@@ -38,7 +38,18 @@ switch (task)
         Export.Write(model, baker, Path.Combine(made, "hall"), quality > 0.5f ? 2048 : 1024);
         break;
     }
-    default: Console.WriteLine("art | look <quality>"); break;
+    case "ball":        // the ball's two cube maps and the writing on it
+        Ball.Make(Path.Combine(here, "sources"), Path.Combine(made, "ball"));
+        break;
+    case "balllight":   // the light on something the size of a ball, by the way it faces: balllight <quality>
+    {
+        var print = Art.Print(); var letters = Art.Painted();
+        var baker = Bake(Hall.Build(print, letters), print.Picture(), quality);
+        foreach (var at in new Vector3[] { new(0, 0.3f, 0), new(3.5f, 0.3f, 4), new(10, 0.3f, 12), new(18, 0.3f, 25), new(0, 0.3f, 20), new(-20, 0.3f, -14), new(6, 0.3f, 36), new(-6, 0.3f, -36), new(0, 1.6f, 6) })
+            Console.WriteLine($"{at,-18} " + string.Join("  ", new[] { ("up", Vector3.UnitY), ("down", -Vector3.UnitY), ("+x", Vector3.UnitX), ("-x", -Vector3.UnitX), ("+z", Vector3.UnitZ), ("-z", -Vector3.UnitZ) }.Select(n => { var l = baker.Lit(at, n.Item2); return $"{n.Item1} {l.X:0.00} {l.Y:0.00} {l.Z:0.00}"; })));
+        break;
+    }
+    default: Console.WriteLine("art | textures | look <quality> | hall <quality> | ball | balllight <quality>"); break;
 }
 Console.WriteLine($"{task} done in {watch.Elapsed.TotalSeconds:0.0} s");
 

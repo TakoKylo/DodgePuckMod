@@ -10,7 +10,8 @@ namespace Dodgeball
     /// <summary>
     /// Sudden death goes on until somebody wins, so there is no time to show. The scoreboard says SUDDEN
     /// DEATH in its place and goes on showing the round. So does the broadcast scoreboard of the
-    /// Scoreboard mod, for whoever has that.
+    /// Scoreboard mod, for whoever has that. The one thing there is a time for is when the next zone
+    /// closes in: that is below the scoreboard (see <see cref="Hud"/>), and on the boards in the hall.
     /// </summary>
     [HarmonyPatch(typeof(UIGameState), "Render")]
     internal static class SuddenDeathClock
@@ -30,6 +31,10 @@ namespace Dodgeball
             }
         }
 
+        /// <summary>The first step of sudden death: seconds until the second, when everything closes in. Otherwise 0.</summary>
+        public static int UntilNextZone => On && Wire.State.ClosingSince > 0
+            ? Mathf.Max(0, Mathf.CeilToInt((float)(Wire.State.ClosingSince + Wire.State.Court.SidesAfter - Wire.Now))) : 0;
+
         // ---- the game's own ----
 
         private static void Postfix(Label ___timeLabel)
@@ -42,6 +47,20 @@ namespace Dodgeball
         {
             var scoreboard = Object.FindAnyObjectByType<UIGameState>(FindObjectsInactive.Include);
             if (scoreboard) MarkDirty(scoreboard);
+        }
+
+        // ---- the boards in the hall, which only have room for numbers ----
+
+        private static int onBoards;
+
+        private static void CountDownInTheHall()
+        {
+            int left = UntilNextZone;
+            if (left == onBoards) return;
+            onBoards = left;
+            // Once the round is over the game has written its own time there again.
+            if (!On) return;
+            foreach (var board in Object.FindObjectsByType<Scoreboard>()) board.SetTick(left);
         }
 
         // ---- the Scoreboard mod's ----
@@ -59,6 +78,7 @@ namespace Dodgeball
         /// <summary>After it has written its own, which it does whenever it is built anew.</summary>
         public static void Tick()
         {
+            CountDownInTheHall();
             if (!On)
             {
                 if (on) Restore();

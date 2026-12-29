@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using UnityEngine;
 
 namespace Dodgeball
@@ -13,7 +14,7 @@ namespace Dodgeball
     /// </summary>
     internal static class ShotChecks
     {
-        private const float FloorY = 0.028f, Leeway = 0.055f;
+        private const float FloorY = 0.028f, Leeway = 0.005f, Unsure = 0.01f;
 
         private sealed class Track
         {
@@ -21,6 +22,7 @@ namespace Dodgeball
             public float CourtAt = -1f, CourtBefore = -1f;     // the last time, and the last one that was not just now
             public readonly Queue<float> JustNow = new Queue<float>();
             public string Court = "";
+            public float Rise, RiseBefore;      // how high since it was on the floor, now and a step ago
             public Contacts Contacts;
             public readonly Dictionary<Player, float> Sticks = new Dictionary<Player, float>();
             public Player Holder;
@@ -85,6 +87,13 @@ namespace Dodgeball
 
         public static void Sum() => Log.Info($"shots: {good} hits in the air, {wrong} hits after a bounce, {harmless} harmless after a bounce, {missed} harmless but in the air, {ties} that bounced as they hit, within 0.01 s");
 
+        /// <summary>A throw that was made up (<see cref="Flight.Throw"/>) begins with the next step, and so does the stick's part in it.</summary>
+        public static void Thrown(Puck ball, Player player)
+        {
+            if (watching) TrackOf(ball).Sticks[player] = Time.fixedTime + Time.fixedDeltaTime;
+            if (ball.TryGetComponent<Truth>(out var truth)) truth.ThrownAt = Time.fixedTime;
+        }
+
         private static float Height(Puck ball) => ball.Rigidbody.position.y - Radius - FloorY;
 
         private static Track TrackOf(Puck ball)
@@ -111,6 +120,8 @@ namespace Dodgeball
                 string met = Met(ball, track, at, speed, step, balls);
                 // Within a step or two there is no telling from outside what came first.
                 while (track.JustNow.Count > 0 && track.JustNow.Peek() < Time.fixedTime - 1.5f * step) track.CourtBefore = track.JustNow.Dequeue();
+                track.RiseBefore = track.Rise;
+                track.Rise = met == "floor" ? 0f : Mathf.Max(track.Rise, Height(ball));
                 string said = track.Contacts.Take();
                 if (said != "" || met != null) track.Said.Add($"\n        {Time.fixedTime:F2} y={Height(ball):F3} v={track.Speed.ToString("F1")}->{speed.ToString("F1")} {(met != null ? "MET " + met + " " : "")}{said}");
                 if (track.Said.Count > 12) track.Said.RemoveAt(0);
@@ -153,13 +164,17 @@ namespace Dodgeball
             foreach (var other in balls)
             {
                 if (other == ball) continue;
-                float apart = Vector3.Distance(at, other.Rigidbody.position) - 2f * Radius;
+                var otherBefore = TrackOf(other);
+                var between = before.At - otherBefore.At;
+                float was = between.magnitude - 2f * Radius, apart = Vector3.Distance(at, other.Rigidbody.position) - 2f * Radius;
                 var otherSpeed = other.Rigidbody.linearVelocity;
                 float closing = (speed - otherSpeed).magnitude;
+                // When the physics looks a step ahead they turn round before they get to each other.
+                bool ahead = was < (before.Speed - otherBefore.Speed).magnitude * step + 0.01f && Vector3.Angle(jolt, between) < 45f;
                 // They push each other opposite ways. Two that come off the same stick or body go the same way,
                 // and one that only flies past another goes on as it was. So do two that brush past each other,
                 // but then they overlap.
-                if (apart < -0.003f || (apart < 0.003f && closing < 1f) || (Vector3.Dot(jolt, Jolt(TrackOf(other).Speed, otherSpeed)) < 0f && apart < closing * step + 0.01f)) return "ball";
+                if (apart < -0.003f || (apart < 0.003f && closing < 1f) || (Vector3.Dot(jolt, Jolt(otherBefore.Speed, otherSpeed)) < 0f && (ahead || apart < closing * step + 0.01f))) return "ball";
             }
             return null;
         }
@@ -172,14 +187,15 @@ namespace Dodgeball
             var track = tracks[ball];
             float now = Time.fixedTime;
             bool Clean(KeyValuePair<Player, float> stick) => track.CourtBefore <= stick.Value + (track.FromUp.Contains(stick.Key) ? 0f : Leeway);
-            bool tie = track.JustNow.Count > 0;
-            string story = $"{Name(target)} at {hit.Where.ToString("F2")}, {track.Court} {now - track.CourtAt:F3} s ago, sticks "
+            // How high it was at the most also is something the two can see a bit differently.
+            bool tie = track.JustNow.Count > 0 || Mathf.Abs(track.RiseBefore - Flight.Lift) < Unsure, flew = track.RiseBefore >= Flight.Lift || tie;
+            string story = $"{Name(target)} at {hit.Where.ToString("F2")}, {track.Court} {now - track.CourtAt:F3} s ago, {track.RiseBefore:F2} m up since, sticks "
                 + string.Join(" ", track.Sticks.Where(s => s.Key && now - s.Value < 5f).Select(s => $"{Name(s.Key)} {now - s.Value:F3}"
                     + (outAt.TryGetValue(s.Key.NetworkObjectId, out float wentOut) ? $" (out {wentOut - s.Value:F3} after)" : "")));
             if (hit.What == Happening.Hit)
             {
                 var shooter = Find(hit.Other);
-                if (shooter && track.Sticks.TryGetValue(shooter, out float had) && Clean(new KeyValuePair<Player, float>(shooter, had)))
+                if (flew && shooter && track.Sticks.TryGetValue(shooter, out float had) && Clean(new KeyValuePair<Player, float>(shooter, had)))
                 {
                     if (tie) ties++;
                     else good++;
@@ -195,7 +211,7 @@ namespace Dodgeball
             // Somebody hit in the very step they shoot hasn't shot any more.
             bool WentOut(KeyValuePair<Player, float> stick) => outAt.TryGetValue(stick.Key.NetworkObjectId, out float at) && Mathf.Abs(at - stick.Value) < 0.015f;
             bool Shot(KeyValuePair<Player, float> stick) => stick.Key && stick.Key.Team != target.Team && Clean(stick) && !WentOut(stick) && (stick.Key == track.Holder || track.CaughtAt < stick.Value);
-            if (!protectedStill && track.Sticks.Any(Shot))
+            if (flew && !protectedStill && track.Sticks.Any(Shot))
             {
                 if (tie)
                 {
@@ -273,6 +289,7 @@ namespace Dodgeball
                 ball.Rigidbody.angularVelocity = Vector3.zero;
                 Forget(ball);
                 Flight.Throw(ball, shooter, Vector3.ClampMagnitude(way, 30f));
+                Thrown(ball, shooter);
             }
             Log.Info("storm over");
         }
@@ -282,6 +299,11 @@ namespace Dodgeball
         /// <summary>The player swings a real stick at a ball in front of them. Says what the ball touches from then on.</summary>
         public static IEnumerator Swing(Player player, float pitch, float from, float to, float seconds, int blade, Vector3 place, float lift)
         {
+            if (!player.PlayerBody)
+            {
+                Log.Info("story: nobody there to swing a stick");
+                yield break;
+            }
             var input = player.PlayerInput;
             var body = player.PlayerBody.transform;
             void Aim(float down, float yaw) => input.StickRaycastOriginAngleInput.ServerValue = VectorMath.Vector2Clamp(new Vector2(down, yaw), input.MinimumStickRaycastOriginAngle, input.MaximumStickRaycastOriginAngle);
@@ -303,6 +325,194 @@ namespace Dodgeball
             });
             Aim(pitch, 0f);
             input.BladeAngleInput.ServerValue = 0;
+        }
+
+        /// <summary>On a ball: whether a stick and the floor really touched it in a step.</summary>
+        private sealed class Touches : MonoBehaviour
+        {
+            public bool Stick, Floor, Other;
+
+            private void OnCollisionEnter(Collision collision) => Note(collision);
+            private void OnCollisionStay(Collision collision) => Note(collision);
+
+            private void Note(Collision collision)
+            {
+                if (!Flight.Reaches(collision, out _)) return;
+                if (collision.gameObject.GetComponent<Stick>()) Stick = true;
+                else if (collision.collider.gameObject.layer == LayerMask.NameToLayer("Ice")) Floor = true;
+                else Other = true;
+            }
+        }
+
+        /// <summary>
+        /// The player shoots with a real stick for some seconds, every time a bit differently, at a ball that
+        /// lies in front of them or comes down there. One line for each: what it does after the stick let go,
+        /// and whether it is still a shot then.
+        /// </summary>
+        public static IEnumerator Shots(Player player, float seconds, int seed)
+        {
+            var random = new System.Random(seed);
+            float Any(float from, float to) => from + (float)random.NextDouble() * (to - from);
+            var input = player.PlayerInput;
+            void Aim(float down, float yaw) => input.StickRaycastOriginAngleInput.ServerValue = VectorMath.Vector2Clamp(new Vector2(down, yaw), input.MinimumStickRaycastOriginAngle, input.MaximumStickRaycastOriginAngle);
+            for (float until = Time.time + seconds; Time.time < until;)
+            {
+                if (!player || !player.PlayerBody) yield break;
+                var body = player.PlayerBody.transform;
+                float pitch = Any(35f, 58f), side = random.Next(2) * 2 - 1, from = -side * Any(25f, 70f), to = side * Any(25f, 70f), swing = Any(0.08f, 0.35f), lift = random.Next(2) == 0 ? 0f : Any(-15f, 25f);
+                float above = random.Next(3) == 0 ? Any(0.05f, 0.9f) : 0f;
+                input.BladeAngleInput.ServerValue = (sbyte)random.Next(-4, 5);
+                Aim(pitch - 25f, from);
+                yield return new WaitForSeconds(0.3f);
+                Puck ball = null;
+                var at = body.TransformPoint(new Vector3(Any(-0.3f, 0.3f), 0f, Any(1.3f, 2f)));
+                at.y = Radius + FloorY + above;
+                EventManager.Trigger(new PuckSpawnRequested(at, Quaternion.identity, false, puck => ball = puck));
+                Aim(pitch, from);
+                yield return new WaitForSeconds(above > 0f ? 0.05f : 0.3f);
+                if (!ball || !ball.TryGetComponent<Flight>(out var flight)) continue;
+                var touches = ball.gameObject.AddComponent<Touches>();
+                float start = Time.fixedTime, stickAt = -1f, stickHeight = 0f, top = 0f, low = 0f, rise = 0f;
+                int floors = 0;
+                bool liveAfter = false, wasFloor = false;
+                Vector3 left = Vector3.zero;
+                var after = new StringBuilder();
+                while (Time.fixedTime < start + swing + 1.1f)
+                {
+                    float part = Mathf.Clamp01((Time.fixedTime - start) / swing);
+                    Aim(pitch - lift * part, Mathf.Lerp(from, to, part));
+                    yield return new WaitForFixedUpdate();
+                    if (!ball || touches.Other) break;
+                    float now = Time.fixedTime, height = Height(ball);
+                    rise = touches.Floor ? 0f : Mathf.Max(rise, height);
+                    if (touches.Stick)
+                    {
+                        stickAt = now;
+                        stickHeight = height;
+                        left = ball.Rigidbody.linearVelocity;
+                        floors = 0;
+                        low = 0f;
+                        liveAfter = false;
+                        after.Clear();
+                    }
+                    else if (stickAt >= 0f)
+                    {
+                        if (touches.Floor && !wasFloor && floors++ < 4)
+                            after.Append($" floor +{(now - stickAt) * 1000f:F0}ms at {-ball.VelocityBeforeCollisions.y:F1} m/s up {ball.Rigidbody.linearVelocity.y:F1}{(flight.IsSomebodys ? " STILL" : "")}");
+                        if (flight.IsLive(5f))
+                        {
+                            liveAfter |= floors > 0;
+                            if (rise < Flight.Lift - Unsure) low += ball.Rigidbody.linearVelocity.magnitude * Time.fixedDeltaTime;
+                        }
+                        top = Mathf.Max(top, height);
+                    }
+                    wasFloor = touches.Floor;
+                    touches.Stick = touches.Floor = false;
+                }
+                if (touches) Object.Destroy(touches);
+                if (stickAt >= 0f && left.magnitude > 5f)
+                    Log.Info($"shot: from {above:F2} left at {stickHeight:F2} doing {left.magnitude:F1} up {left.y:F1}, top {top:F2},{(floors == 0 ? " no floor" : after.ToString())}{(liveAfter ? " LIVE AFTER" : "")}{(low > 0f ? $" LIVE LOW for {low:F1} m" : "")}");
+                if (ball) EventManager.Trigger(new PuckDespawnRequested(ball));
+            }
+            Aim(45f, 0f);
+            input.BladeAngleInput.ServerValue = 0;
+            Log.Info("shots over");
+        }
+
+        /// <summary>On a ball: what it really knocked against, for <see cref="Listen"/>.</summary>
+        private sealed class Truth : MonoBehaviour
+        {
+            public struct Knock { public Surface Surface; public float When, Hard; }
+            public readonly List<Knock> Real = new List<Knock>();
+            public readonly List<Knock> Told = new List<Knock>();
+            public readonly List<float> Touched = new List<float>();
+            public readonly List<(float When, Vector3 Velocity)> Steps = new List<(float, Vector3)>();
+            public float ThrownAt = -1f;
+            public Vector3 SentAt, SentSpeed;
+            public Knocks Ears;
+
+            private void OnCollisionEnter(Collision collision)
+            {
+                Touched.Add(Time.fixedTime);
+                // A made-up throw changes the ball's speed in the same step.
+                if (!Flight.Reaches(collision, out _) || collision.contactCount == 0 || Time.fixedTime - ThrownAt < 0.025f) return;
+                string layer = LayerMask.LayerToName(collision.collider.gameObject.layer);
+                var surface = collision.gameObject.GetComponent<Stick>() ? Surface.Stick : collision.gameObject.GetComponent<PlayerBody>() ? Surface.Body
+                    : layer == "Ice" ? Surface.Floor : layer == "Puck" ? Surface.Ball : layer == "Goal Post" ? Surface.Post : layer == "Goal Net" ? Surface.Net : Surface.Wall;
+                Real.Add(new Knock { Surface = surface, When = Time.fixedTime, Hard = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, collision.GetContact(0).normal)) });
+            }
+        }
+
+        /// <summary>
+        /// Whether a client would hear every knock, and against what. It goes by every so many updates of the
+        /// balls, as somebody far away gets them, and is compared with the collisions there really were.
+        /// </summary>
+        public static IEnumerator Listen(float seconds, int everySoMany)
+        {
+            var ears = new Dictionary<Puck, Truth>();
+            var score = new Dictionary<string, int>();
+            var stories = new List<string>();
+            void Count(string what) => score[what] = (score.TryGetValue(what, out int n) ? n : 0) + 1;
+            int step = 0;
+            float until = Time.time + seconds, slack = 0.05f + 0.01f * everySoMany;
+            void Look(float _)
+            {
+                step++;
+                foreach (var ball in PuckRegistry.GetPucks())
+                {
+                    if (!ball || ball.IsReplay) continue;
+                    if (!ears.TryGetValue(ball, out var truth) || !truth)
+                    {
+                        var made = ears[ball] = truth = ball.gameObject.AddComponent<Truth>();
+                        truth.Ears = new Knocks(ball, (surface, place, hard) =>
+                        {
+                            made.Told.Add(new Truth.Knock { Surface = surface, When = Time.fixedTime, Hard = hard });
+                            // Nothing began to touch it, and nobody threw it.
+                            if (Time.fixedTime - made.ThrownAt < 0.1f || made.Touched.Any(when => when > Time.fixedTime - slack - 0.03f)) return;
+                            Count("Nothing hard as " + surface);
+                            stories.Add($"nothing, but heard {surface} {hard:F1}, speed before it" + string.Concat(made.Steps.Skip(Mathf.Max(0, made.Steps.Count - 5)).Select(s => " " + s.Velocity.ToString("F1"))));
+                        });
+                    }
+                    truth.Steps.Add((Time.fixedTime, ball.Rigidbody.linearVelocity));
+                    if (truth.Steps.Count > 100) truth.Steps.RemoveAt(0);
+                    // As the game sends them: nothing as long as it lies still.
+                    if (step % everySoMany == 0 && ((ball.Rigidbody.position - truth.SentAt).magnitude > 0.002f || (ball.Rigidbody.linearVelocity - truth.SentSpeed).magnitude > 0.02f))
+                    {
+                        (truth.SentAt, truth.SentSpeed) = (ball.Rigidbody.position, ball.Rigidbody.linearVelocity);
+                        truth.Ears.Moved(ball.Rigidbody.position, ball.Rigidbody.linearVelocity, Time.fixedTimeAsDouble);
+                    }
+                    truth.Ears.Tick();
+                }
+            }
+            PhysicsManager.OnAfterSimulate += Look;
+            while (Time.time < until)
+            {
+                yield return new WaitForSeconds(0.25f);
+                foreach (var truth in ears.Values.Where(t => t))
+                {
+                    // Of everything within a tenth of a second the hardest, as the game does it.
+                    while (truth.Real.Count > 0 && truth.Real[0].When < Time.fixedTime - 0.4f)
+                    {
+                        var real = truth.Real.Where(k => k.When - truth.Real[0].When < 0.1f).OrderByDescending(k => k.Hard).First();
+                        float first = truth.Real[0].When;
+                        truth.Real.RemoveAll(k => k.When - first < 0.1f);
+                        if (real.Hard < 2f) continue;
+                        string size = real.Hard < 5f ? " soft" : " hard";
+                        int match = truth.Told.FindIndex(k => k.Surface == real.Surface && Mathf.Abs(k.When - real.When) < slack);
+                        int other = truth.Told.FindIndex(k => Mathf.Abs(k.When - real.When) < slack);
+                        Count(real.Surface + size + (match >= 0 ? " right" : other >= 0 ? " as " + truth.Told[other].Surface : " unheard"));
+                        if (match < 0) stories.Add($"{real.Surface} {real.Hard:F1}{(other >= 0 ? " as " + truth.Told[other].Surface : "")}, speed around it"
+                            + string.Concat(truth.Steps.Where(s => s.When > real.When - 0.025f && s.When < real.When + 0.045f).Select(s => $" {(s.When - real.When) * 1000f:F0}:{s.Velocity.ToString("F1")}"))
+                            + ", heard" + string.Concat(truth.Told.Where(k => Mathf.Abs(k.When - real.When) < 0.3f).Select(k => $" {k.Surface} {k.Hard:F1} at {(k.When - real.When) * 1000f:F0}")));
+                    }
+                    truth.Told.RemoveAll(k => k.When < Time.fixedTime - 2f);
+                    truth.Touched.RemoveAll(when => when < Time.fixedTime - 2f);
+                }
+            }
+            PhysicsManager.OnAfterSimulate -= Look;
+            foreach (var truth in ears.Values.Where(t => t)) Object.Destroy(truth);
+            foreach (string story in stories.Take(60)) Log.Info("deaf: " + story);
+            Log.Info("heard: " + string.Join(", ", score.OrderBy(s => s.Key).Select(s => s.Key + " " + s.Value)));
         }
 
         /// <summary>Tells everything a ball touches for some seconds.</summary>

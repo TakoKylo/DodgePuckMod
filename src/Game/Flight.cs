@@ -38,8 +38,9 @@ namespace Dodgeball
     /// <summary>
     /// Server: on every ball, whose shot it is and whom it hits. Only a ball that is still in the air puts
     /// someone out. It is live from when a stick has it until it touches the floor, a wall, a goal or
-    /// another ball. Then it is dead until a stick has it again. Players don't end a shot: it still counts
-    /// when it comes off somebody, and getting a stick on it saves nobody.
+    /// another ball. Then it is dead until a stick has it again. A ball that is pushed along the floor hops
+    /// a little all the way, and that isn't the air yet. Players don't end a shot: it still counts when it
+    /// comes off somebody, and getting a stick on it saves nobody.
     ///
     /// The game only says that a ball touched someone, and also says so when it was merely about to. So
     /// this goes by the collisions themselves.
@@ -47,11 +48,12 @@ namespace Dodgeball
     internal sealed class Flight : MonoBehaviour
     {
         // Most shots start on the floor, and the stick may press the ball onto it. From lower than this, in
-        // metres, touching it so shortly after the stick let go is still part of the shot.
-        private const float LowShot = 0.15f, Release = 0.05f;
+        // metres, touching it is part of the shot, but only as long as the stick is there as well.
+        private const float LowShot = 0.15f, Release = 0.005f;
 
-        // To count it has to come up off the floor: this high, in metres, or for this long. Less is still rolling.
-        private const float Lift = 0.03f, LiftSeconds = 0.025f;
+        // To count it has to have been this high off the floor, in metres. Of the shots along the floor with a
+        // real stick (t33) most never get over 3 cm, and those that do fly are soon much higher.
+        public const float Lift = 0.1f;
 
         // Whoever has it on their stick for this long has caught it, and that does end the shots of others.
         private const float Caught = 0.2f;
@@ -89,7 +91,10 @@ namespace Dodgeball
         private readonly Dictionary<Player, float> bodies = new Dictionary<Player, float>();
         private readonly List<Player> ended = new List<Player>();
         private float floorAt = -1f, wallAt = -1f;
-        private float heightBefore;     // at the end of the last step: whoever it hits in this one may kick it up
+
+        // How high it has been since it was last on the floor, up to the end of the last step: whoever it hits in this
+        // one may kick it up.
+        private float rise;
 
         private Puck puck;
         private int floorLayer;
@@ -99,9 +104,8 @@ namespace Dodgeball
 
         private float Height => transform.position.y - LyingAt;
 
-        /// <summary>Whether it is in the air, this far off the floor, and comes from a stick.</summary>
-        private bool IsShot(float height) => holds.Count > 0 && wallAt != Time.fixedTime
-            && floorAt != Time.fixedTime && (height > Lift || Time.fixedTime - floorAt > LiftSeconds);
+        /// <summary>Whether it is in the air and comes from a stick.</summary>
+        private bool IsShot => holds.Count > 0 && wallAt != Time.fixedTime && floorAt != Time.fixedTime && rise >= Lift;
 
         private void Awake()
         {
@@ -145,7 +149,7 @@ namespace Dodgeball
                 }
             }
             contacts.Clear();
-            heightBefore = Height;
+            rise = floorAt == now ? 0f : Mathf.Max(rise, Height);
             // Once it has gone to sleep nothing is reported any more, but it still lies against that wall.
             if (now - wallAt <= WallGap && puck.Rigidbody.IsSleeping()) wallAt = now;
         }
@@ -178,7 +182,7 @@ namespace Dodgeball
         /// <summary>Whether it could put someone out right now.</summary>
         public bool IsLive(float minimumSpeed)
         {
-            if (!IsShot(Height)) return false;
+            if (!IsShot) return false;
             if (puck.Rigidbody.linearVelocity.magnitude >= minimumSpeed) return true;
             foreach (var hold in holds)
                 if (hold.Value.Speed >= minimumSpeed) return true;
@@ -192,7 +196,7 @@ namespace Dodgeball
         /// </summary>
         public Player ShooterAt(Touch touch, float minimumSpeed, bool friendlyFire)
         {
-            if (!IsShot(heightBefore)) return null;
+            if (!IsShot) return null;
             var target = touch.Player;
             bool fast = touch.Velocity.magnitude >= minimumSpeed;
             Player shooter = null;

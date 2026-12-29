@@ -17,7 +17,7 @@ namespace Dodgeball
             listener = new EventListener();
             listener.Subscribe<LevelSpawned>(message => { level = message.Level; Refresh(); });
             listener.Subscribe<LevelDespawned>(message => { level = null; Refresh(); });
-            listener.Subscribe<PuckSpawned>(message => { if (dressed) Dress(message.Puck); });
+            listener.Subscribe<PuckSpawned>(message => { if (dressed) BallView.Dress(message.Puck); });
             Wire.StateChanged += Refresh;
             Wire.StateChanged += OutOnScoreboard.Refresh;
             Wire.StateChanged += SuddenDeathClock.Refresh;
@@ -25,10 +25,11 @@ namespace Dodgeball
             Runner.Ticked += CourtView.Tick;
             Runner.Ticked += CourtMap.Tick;
             Runner.Ticked += Hud.Tick;
+            Runner.Ticked += Sounds.Tick;
             Runner.LateTicked += TeamCamera.Tick;
             Runner.LateTicked += SuddenDeathClock.Tick;
             level = Object.FindAnyObjectByType<Level>();
-            Runner.Run(Sounds.Load());
+            Sounds.Load();
         }
 
         public static void Stop()
@@ -47,7 +48,7 @@ namespace Dodgeball
             OutOnScoreboard.Restore();
             SuddenDeathClock.Restore();
             Sounds.Clean();
-            BallView.Clean();
+            Ball.Clean();
             Look.Clean();
         }
 
@@ -61,14 +62,9 @@ namespace Dodgeball
             CourtView.Show(level, Wire.State.Court);
             if (dressed) return;
             dressed = true;
-            foreach (var puck in PuckRegistry.GetPucks()) Dress(puck);
+            Ball.SpareFromSilhouettes(true);
+            foreach (var puck in PuckRegistry.GetPucks()) BallView.Dress(puck);
             PositionSpots.Redraw();
-        }
-
-        private static void Dress(Puck puck)
-        {
-            BallView.Dress(puck);
-            Sounds.SwapKnocks(puck);
         }
 
         private static void Undress()
@@ -77,14 +73,19 @@ namespace Dodgeball
             dressed = false;
             CourtView.Hide();
             BallView.UndressAll();
-            Sounds.RestoreKnocks();
+            Ball.SpareFromSilhouettes(false);
         }
 
         private static void OnHappened(GameEvent happening)
         {
             Hud.Report(happening);
-            if (happening.What == Happening.Hit) Sounds.PlayHit(happening.Where, 1f);
-            else if (happening.What == Happening.HarmlessHit) Sounds.PlayHit(happening.Where, 0.45f);
+            if (happening.What != Happening.Hit && happening.What != Happening.HarmlessHit) return;
+            Knocks.Note($"{happening.What}: at {happening.Where:F1}");
+            var me = PlayerRegistry.LocalPlayer;
+            bool counts = happening.What == Happening.Hit, mine = me && me.NetworkObjectId == happening.Subject;
+            // Whoever threw it should hear it from across the court. For whoever it puts out it is two of them at
+            // once, the loudest there is.
+            for (int i = 0; i < (mine && counts ? 2 : 1); i++) Sounds.Play("hit", happening.Where, counts ? 1f : 0.4f, 10f, 1f, 60, mine);
         }
     }
 }
