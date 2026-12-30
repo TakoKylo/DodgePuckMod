@@ -2,9 +2,23 @@
 #ifndef DODGEBALL_GYM
 #define DODGEBALL_GYM
 
-float4x4 unity_ObjectToWorld;
+// What the game sets for each thing it draws, and what a material sets, lie in blocks with these names: only so can its
+// renderer draw many things in a row without setting everything up again (the "SRP Batcher"). A shader lists all the numbers
+// of its material in OWN, the same for each of its passes. The ball's shaders do without.
+cbuffer UnityPerDraw
+{
+    float4x4 unity_ObjectToWorld;
+    float4x4 unity_WorldToObject;
+    float4 unity_LODFade;
+    float4 unity_WorldTransformParams;
+};
+#if defined(OWN)
+cbuffer UnityPerMaterial { OWN };
+#endif
+
 float4x4 unity_MatrixVP;
 float3 _WorldSpaceCameraPos;
+float4 _Time;
 
 // ---- the place in the hall ----
 
@@ -25,7 +39,6 @@ SamplerState sampler_TrilinearClamp;
 #define LAMP_STEP 10.425
 #define LAMP_RADIUS 1.25
 static const float2 LampPlace[2] = { float2(22.5, 8.6), float2(7.58, 11.27) };     // to the side, height
-float _LampPower;
 
 // ---- small things ----
 
@@ -37,6 +50,21 @@ float3 Shown(float3 c)
     c = max(c, 0);
     float3 over = max(c - 0.7, 0);
     return min(c, 0.7) + 0.3 * (1 - exp(-over / 0.3));
+}
+
+/// Something that shines: very bright colours get whiter in the middle, as a camera sees them
+float3 Burning(float3 color, float strength)
+{
+    float3 c = color * strength;
+    float over = max(0, max(c.r, max(c.g, c.b)) - 0.85);
+    return Shown(c + over * 0.55 * strength * 0.5);
+}
+
+/// How bright a lamp is at this moment: Shine in the builder
+float Moment(float kind, float phase)
+{
+    if (kind < 0.5) return 1;
+    return frac(_Time.y * 0.72 + phase) < 0.5 ? 1 : 0.12;
 }
 
 // ---- shadows of players and balls: the arena's one live light, straight from above ----
@@ -83,8 +111,8 @@ Texture2D _Toward;
 /// n: the normal with its relief, flat: without
 float3 Baked(float2 uv, float3 corner, float3 n, float3 flatNormal, out float3 toward)
 {
-    toward = _Toward.Sample(sampler_LinearClamp, uv).rgb * 2 - 1.004;
-    float3 light = _Light.Sample(sampler_LinearClamp, uv).rgb * corner;
+    toward = _Toward.SampleLevel(sampler_LinearClamp, uv, 0).rgb * 2 - 1.004;
+    float3 light = _Light.SampleLevel(sampler_LinearClamp, uv, 0).rgb * corner;
     return light * max(0, dot(n, toward) + 0.5) / max(0.15, dot(flatNormal, toward) + 0.5);
 }
 
@@ -114,44 +142,64 @@ float3 Mirror(float3 p, float3 r, float wide)
     return _Mirror.SampleLevel(sampler_TrilinearClamp, seen, level).rgb;
 }
 
-/// The lamps in something shiny. a: how rough, squared
+/// The lamps in something shiny, for a power of 1. a: how rough, squared
 #ifndef LAMP_ROWS
 #define LAMP_ROWS 3
 #endif
 float Lamps(float3 p, float3 n, float3 v, float a)
 {
     float3 r = reflect(-v, n);
-    float nv = max(0.03, dot(n, v)), a2 = a * a, sum = 0;
     if (r.y < 0.01) return 0;
+    // Written for few steps: a floor asks sixteen lamps at every pixel. With l to the lamp and v to the eye, both of length 1, the
+    // direction halfway needn't be worked out: (l + v)(l + v) is 2 + 2 l v, and n (l + v) is n l + n v
+    float facing = dot(n, v), nv = max(0.03, facing), w = nv * nv, less = 1 - a * a, power = a * a * LAMP_RADIUS * LAMP_RADIUS / (4 * nv), sum = 0;
     [unroll] for (int k = 0; k < 2; k++)
     {
-        float2 place = LampPlace[k];
-        float2 way = r.xz * ((place.y - p.y) / r.y);        // to where the mirrored line of sight is as high as the lamps
-        float reach = max(1e-3, length(way)), w = nv * nv;
+        float up = LampPlace[k].y - p.y;
+        float2 way = r.xz * (up / r.y);        // to where the mirrored line of sight is as high as the lamps
+        float reach = max(1e-3, length(way));
         float2 d = way / reach;
+        float ny = n.y * up, vy = v.y * up, up2 = up * up, much = power * max(0, up), over = 1 / (d.x * d.x + w * d.y * d.y + 1e-5);
         [unroll] for (int side = -1; side <= 1; side += 2)
         {
             // The lamp of this column that lies best. A streak is long towards the eye and narrow across, so across counts more.
-            float x = side * place.x - p.x;
-            float z = (x * d.x * d.y * (1 - w) + w * d.y * reach) / (d.x * d.x + w * d.y * d.y + 1e-5);
-            float row = (p.z + z - LAMP_FIRST_Z) / LAMP_STEP, first = floor(row + (LAMP_ROWS & 1) * 0.5) - (LAMP_ROWS - 1) / 2;
+            float x = side * LampPlace[k].x - p.x;
+            float row = (p.z + (x * d.x * d.y * (1 - w) + w * d.y * reach) * over - LAMP_FIRST_Z) / LAMP_STEP, first = floor(row + (LAMP_ROWS & 1) * 0.5) - (LAMP_ROWS - 1) / 2;
+            float offX = way.x - x, offX2 = offX * offX + 1e-6;
             [unroll] for (int j = 0; j < LAMP_ROWS; j++)
             {
                 float number = first + j;
                 float weight = saturate((LAMP_ROWS * 0.5 - abs(number - row)) * 2) * step(0, number) * step(number, 9);
-                float3 lamp = float3(x, place.y - p.y, LAMP_FIRST_Z + number * LAMP_STEP - p.z);
-                float2 off = way - lamp.xz;
-                float3 l = lamp + float3(off.x, 0, off.y) * min(1, LAMP_RADIUS * rsqrt(dot(off, off) + 1e-6));    // its nearest point
-                float squared = dot(l, l);
-                l *= rsqrt(squared);
-                float3 h = l + v;
-                float along = dot(n, h), nh = along * along / dot(h, h), under = nh * (a2 - 1) + 1;
-                float size = 3.14159 * LAMP_RADIUS * LAMP_RADIUS * max(0, l.y) / squared;
-                sum += weight * min(1, a2 * size / (3.14159 * under * under * 4 * nv));
+                float z = LAMP_FIRST_Z + number * LAMP_STEP - p.z, offZ = way.y - z;
+                float onto = min(1, LAMP_RADIUS * rsqrt(offX2 + offZ * offZ));
+                float lx = x + offX * onto, lz = z + offZ * onto;      // its nearest point
+                float near = rsqrt(up2 + lx * lx + lz * lz);
+                float nh = (ny + n.x * lx + n.z * lz) * near + facing, hh = 2 + 2 * (vy + v.x * lx + v.z * lz) * near, t = hh / (hh - nh * nh * less);
+                sum += weight * min(1, much * near * near * near * t * t);
             }
         }
     }
-    return sum * _LampPower * saturate(r.y * 25);
+    return sum * saturate(r.y * 25);
+}
+
+/// The same lamps in the windows, a soft gleam each. With their faces sharp they look as if they hung in the sky outside
+float3 LampGleams(float3 p, float3 r)
+{
+    if (r.y < 0.02) return 0;
+    float sum = 0;
+    [unroll] for (int k = 0; k < 4; k++)
+    {
+        float2 place = LampPlace[k >> 1] * float2(k & 1 ? 1 : -1, 1);
+        float t = max(0, place.y - p.y) / r.y;
+        float2 at = p.xz + r.xz * t;
+        float first = clamp(floor((at.y - LAMP_FIRST_Z) / LAMP_STEP), 0, 8);
+        [unroll] for (int i = 0; i < 2; i++)
+        {
+            float2 off = (at - float2(place.x, LAMP_FIRST_Z + (first + i) * LAMP_STEP)) / LAMP_RADIUS;
+            sum += t > 0.4 ? exp(-0.9 * dot(off, off)) : 0;
+        }
+    }
+    return float3(30.0, 29.2, 27.6) * (sum * smoothstep(0.05, 0.30, r.y));
 }
 
 float Fresnel(float nv, float smooth) { float k = 1 - saturate(nv), k2 = k * k; return 0.04 + (max(smooth, 0.04) - 0.04) * k2 * k2 * k; }
@@ -161,7 +209,7 @@ float Fresnel(float nv, float smooth) { float k = 1 - saturate(nv), k2 = k * k; 
 struct Corner
 {
     float3 position : POSITION;
-    float3 normal : NORMAL;
+    float4 normal : NORMAL;     // and what it is made of: Export.Stuffs in the builder
     float4 tangent : TANGENT;
     float4 tint : COLOR;        // square root of the colour; gloss / 2
     float2 uv : TEXCOORD0;
@@ -172,13 +220,15 @@ struct Corner
 struct Between
 {
     float4 clip : SV_POSITION;
-    float3 hall : TEXCOORD0;    // the place in it
-    float3 normal : TEXCOORD1;
+    // centroid: at the edge of something thin the others would run away from it, and sparkle
+    centroid float3 hall : TEXCOORD0;    // the place in it
+    centroid float3 normal : TEXCOORD1;
     float4 tangent : TEXCOORD2;
     float2 uv : TEXCOORD3;
-    float2 light : TEXCOORD4;
-    float3 corner : TEXCOORD5;
+    centroid float2 light : TEXCOORD4;
+    centroid float3 corner : TEXCOORD5;
     float4 tint : TEXCOORD6;
+    nointerpolation float stuff : TEXCOORD7;
 };
 
 Between Vert(Corner v)
@@ -187,12 +237,13 @@ Between Vert(Corner v)
     float3 world = mul(unity_ObjectToWorld, float4(v.position, 1)).xyz;
     o.hall = InHall(world);
     o.clip = mul(unity_MatrixVP, float4(world, 1));
-    o.normal = mul((float3x3)unity_ObjectToWorld, v.normal) * (1 + _DodgeballShrink);
+    o.normal = mul((float3x3)unity_ObjectToWorld, v.normal.xyz) * (1 + _DodgeballShrink);
     o.tangent = float4(mul((float3x3)unity_ObjectToWorld, v.tangent.xyz) * (1 + _DodgeballShrink), v.tangent.w);
     o.uv = v.uv;
     o.light = v.light;
     o.corner = v.corner.rgb;
     o.tint = float4(v.tint.rgb * v.tint.rgb, v.tint.a * 2);
+    o.stuff = v.normal.w * 127;
     return o;
 }
 

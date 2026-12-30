@@ -49,6 +49,7 @@ namespace Dodgeball
             SuddenDeathClock.Restore();
             Sounds.Clean();
             Ball.Clean();
+            Gym.Clean();
             Look.Clean();
         }
 

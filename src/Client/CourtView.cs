@@ -1,5 +1,7 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using UnityEngine;
 
 namespace Dodgeball
@@ -8,13 +10,16 @@ namespace Dodgeball
     internal static class CourtView
     {
         // Parts of the level the gym replaces. Everything else in it stays.
-        private static readonly string[] Replaced = { "Rink/rink", "Rink/Decals", "Hangar/hangar", "Hangar/Christmas Lights", "Banners" };
+        private static readonly string[] Replaced = new[] { "Rink/rink", "Rink/Decals", "Hangar/hangar", "Hangar/Christmas Lights", "Hangar/Christmas Snow", "Banners" }
+            .Concat(Enumerable.Range(1, 10).Select(i => $"Spectator Booth {i}/spectator_booth")).ToArray();     // the crowd in them stays
         private const string Lamps = "Light Row";    // ...except for these
 
         private static readonly List<Renderer> hidden = new List<Renderer>();
         private static readonly List<GameObject> putAway = new List<GameObject>();
         private static readonly List<Object> owned = new List<Object>();
-        private static GameObject gym;
+        private static Level level;
+        private static GameObject gym;          // all that hangs in the level: the gym, before that only the lines
+        private static GameObject lines;
         private static GameObject closing;
         private static Mesh taken, edge;
         private static Court shown;
@@ -22,30 +27,52 @@ namespace Dodgeball
         /// <summary>What is in play at this moment.</summary>
         public static Area AreaNow { get; private set; } = new Court().AreaAt(0f);
 
-        public static void Show(Level level, Court court)
+        public static void Show(Level now, Court court)
         {
-            bool fits = gym && shown.BackLine == court.BackLine;
+            bool moved = shown.BackLine != court.BackLine;
             shown = court;
-            if (fits) return;
+            if (gym && level == now)
+            {
+                if (!moved) return;
+                Gym.Paint(court);
+                if (lines) PutLines();
+                return;
+            }
             Hide();
-            var watch = Stopwatch.StartNew();
+            level = now;
             gym = new GameObject("Dodgeball Gym");
             gym.transform.SetParent(level.transform, false);
-            if (Gym.PutUp(gym.transform, court))
-            {
-                HideArena(level);
-                Log.Info($"gym up in {watch.ElapsedMilliseconds} ms, {hidden.Count + putAway.Count} parts of the arena hidden");
-            }
-            else
-            {
-                Look.Place(gym.transform, "Lines", Own(Gym.Lines(court).ToMesh("Dodgeball Lines")), Look.Baked);
-                Log.Warn("only the lines are up, on the ice");
-            }
+            PutLines();
             Gym.Measure();
             PrepareClosing();
+            Runner.Run(Raise(gym));
         }
 
-        private static void HideArena(Level level)
+        /// <summary>It takes a moment to load the gym. Until then the arena stays, with the lines on its ice.</summary>
+        private static IEnumerator Raise(GameObject here)
+        {
+            var watch = Stopwatch.StartNew();
+            yield return Gym.Load();
+            if (!here || here != gym) yield break;     // called off
+            long loaded = watch.ElapsedMilliseconds;
+            if (!Gym.PutUp(gym.transform, shown))
+            {
+                Log.Warn("only the lines are up, on the ice");
+                yield break;
+            }
+            Object.Destroy(lines);
+            lines = null;
+            HideArena();
+            Log.Info($"gym up after {watch.ElapsedMilliseconds} ms, {loaded} of them to load it, {hidden.Count + putAway.Count} parts of the arena hidden");
+        }
+
+        private static void PutLines()
+        {
+            if (lines) Object.Destroy(lines);
+            lines = Look.Place(gym.transform, "Lines", Own(Gym.Lines(shown).ToMesh("Dodgeball Lines")), Look.Baked).gameObject;
+        }
+
+        private static void HideArena()
         {
             foreach (var path in Replaced)
             {
@@ -74,13 +101,13 @@ namespace Dodgeball
 
         public static void Hide()
         {
+            level = null;
             if (gym)
             {
                 gym.SetActive(false);   // it is only gone at the end of the frame
                 Object.Destroy(gym);
             }
-            gym = null;
-            closing = null;
+            gym = lines = closing = null;
             foreach (var renderer in hidden)
                 if (renderer) renderer.forceRenderingOff = false;
             hidden.Clear();
@@ -97,7 +124,7 @@ namespace Dodgeball
         {
             if (!gym) return;
             Gym.Measure();
-            Gym.TurnClocks();
+            Gym.Tick();
             var game = GlobalStateManager.GameState;
             bool on = game.Phase == GamePhase.Play && game.IsOvertime;
             var area = Wire.State.AreaNow(on);

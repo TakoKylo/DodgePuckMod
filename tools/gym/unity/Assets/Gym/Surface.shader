@@ -1,3 +1,4 @@
+// The walls and the floor around the court
 Shader "Dodgeball/Surface"
 {
     Properties
@@ -12,22 +13,22 @@ Shader "Dodgeball/Surface"
         _Smooth ("Smooth", Float) = 1
         _Depth ("Depth", Float) = 1
         _Grime ("Grime", Float) = 0.5
-        _World ("World", Float) = 0
-        _LampPower ("Lamp power", Float) = 18
-        [Toggle(PICTURE)] _Picture ("Picture", Float) = 0
+        _LampPower ("Lamp power", Float) = 16
     }
     SubShader
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" }
+        HLSLINCLUDE
+        #pragma target 4.5
+        #define OWN float _Scale, _Smooth, _Depth, _Grime, _LampPower;
+        ENDHLSL
         Pass
         {
             Tags { "LightMode" = "UniversalForwardOnly" }
             HLSLPROGRAM
-            #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
-            #pragma multi_compile_local _ PICTURE
             #include "Surface.hlsl"
             ENDHLSL
         }
@@ -36,7 +37,6 @@ Shader "Dodgeball/Surface"
             Tags { "LightMode" = "DepthOnly" }
             ColorMask R
             HLSLPROGRAM
-            #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment FragDepth
             #include "Gym.hlsl"
@@ -46,7 +46,6 @@ Shader "Dodgeball/Surface"
         {
             Tags { "LightMode" = "DepthNormals" }
             HLSLPROGRAM
-            #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment FragNormal
             #include "Gym.hlsl"

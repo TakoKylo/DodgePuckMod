@@ -30,6 +30,13 @@ sealed class Img
         return From(rgba, data);
     }
 
+    /// <summary>The numbers of a picture just as they lie in its file, four bytes a pixel.</summary>
+    public static (int w, int h, byte[] bytes) Raw(string file)
+    {
+        using var codec = SKCodec.Create(file) ?? throw new FileNotFoundException(file);
+        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul); codec.GetPixels(info, out var bytes); return (info.Width, info.Height, bytes);
+    }
+
     public static Img From(SKBitmap rgba, bool data = false)
     {
         var img = new Img(rgba.Width, rgba.Height);
@@ -62,7 +69,12 @@ sealed class Img
                 bytes[i] = Byte(data ? p.X : ToSrgb(p.X)); bytes[i + 1] = Byte(data ? p.Y : ToSrgb(p.Y)); bytes[i + 2] = Byte(data ? p.Z : ToSrgb(p.Z)); bytes[i + 3] = Byte(p.W);
             }
         });
-        using var bitmap = new SKBitmap(new SKImageInfo(W, H, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        Save(file, W, H, bytes);
+    }
+
+    public static void Save(string file, int w, int h, byte[] bytes)
+    {
+        using var bitmap = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
         Marshal.Copy(bytes, 0, bitmap.GetPixels(), bytes.Length);
         using var image = SKImage.FromBitmap(bitmap);
         using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);

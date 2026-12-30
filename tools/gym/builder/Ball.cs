@@ -8,7 +8,7 @@ using SkiaSharp;
 /// the valve; and a line around the middle where the two halves of the mould met. Worn, dusty and scuffed.
 /// skin: colour, and how smooth. relief: its slopes as the ball sees them (xyz), and how open a spot is.
 /// </summary>
-static class Ball
+static partial class Ball
 {
     public const float Radius = 0.25f;                  // metres
     const int Fine = 1024, Coarse = 512, Canvas = 1024;
@@ -263,12 +263,16 @@ static class Ball
         return made;
     }
 
-    public static void Make(string sources, string to)
+    static Maps Read(string sources)
     {
         Img Read(string id, string what) => Img.Load(Directory.EnumerateFiles(Path.Combine(sources, id), $"*_{what}.jpg").First(), true).Resize(1024, 1024);
         var m = new Maps { Print = Draw(Print), Moulded = Draw(Moulded, 2.5f), Scuffs = Read("SurfaceImperfections013", "Color"), Smears = Read("SurfaceImperfections003", "Color"), Grain = Read("Rubber001", "Displacement"), Blotches = Read("Concrete046", "Roughness").Blur(8) };
-        m.ScuffAverage = m.Scuffs.Average().X; m.SmearAverage = m.Smears.Average().X; m.GrainAverage = m.Grain.Average().X; m.BlotchAverage = m.Blotches.Average().X;
-        Directory.CreateDirectory(to);
+        m.ScuffAverage = m.Scuffs.Average().X; m.SmearAverage = m.Smears.Average().X; m.GrainAverage = m.Grain.Average().X; m.BlotchAverage = m.Blotches.Average().X; return m;
+    }
+
+    public static void Make(string sources, string to)
+    {
+        var m = Read(sources); Directory.CreateDirectory(to);
 
         // Slopes and openness; in a second set the square of the slope, for how rough the ribs look once they are too small to see
         var slopes = new Vector4[6 * Fine * Fine]; var square = new Vector4[slopes.Length];

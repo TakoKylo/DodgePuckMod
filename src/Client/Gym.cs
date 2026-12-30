@@ -1,81 +1,244 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 namespace Dodgeball
 {
     /// <summary>
-    /// The school gym the court is in. It comes ready made in gym\gym.bundle: modelled around what stays of
-    /// the arena (lamps, bleachers, crowd, speakers, scoreboards, goals), with the light of those lamps worked
-    /// out beforehand. The lines are painted by the floor's shader, where the server has them.
-    /// It is made by the programs in dodgeball-tools\gym. The wood is from the ice skin the first dodgeball
-    /// servers used, "Ponce's Dodgeball Court".
+    /// The school gym the court is in, with all that stands around in it and the winter evening outside. It comes ready
+    /// made in the folder gym: modelled around what stays of the arena (lamps, crowd, speakers, scoreboards, goals), with
+    /// the light of those lamps worked out beforehand. The lines are painted by the floor's shader, where the server has
+    /// them. It is made by the programs in tools\gym. The wood is from the ice skin the first dodgeball servers used,
+    /// "Ponce's Dodgeball Court".
     /// </summary>
     internal static class Gym
     {
-        // What came out of the bundle, to be let go of again
-        private static readonly HashSet<Object> loaded = new HashSet<Object>();
-        private static readonly List<Transform> hands = new List<Transform>();
+        /// <summary>
+        /// gym.bundle is the gym itself. The shapes and pictures it is made of are in gym-1.bundle and so on: packed as
+        /// tightly as they are, one file would take the game several times as long to unpack.
+        /// </summary>
+        private const int Parts = 7;
+
+        /// <summary>The windows are high up: from below their sills nobody sees what is outside and lower than those.</summary>
+        private const float Sill = 6.2f;
+
+        /// <summary>How high the glass round the rink reaches. The gym has none, but see <see cref="StandClear"/>.</summary>
+        private const float GlassTop = 3.63f;
+
+        private static readonly List<(Transform hand, Func<DateTime, float> turned)> hands = new List<(Transform, Func<DateTime, float>)>();
         private static readonly int Shrink = Shader.PropertyToID("_DodgeballShrink"), Shift = Shader.PropertyToID("_DodgeballShift");
-        private static int minute;
+        private static readonly HashSet<Object> loaded = new HashSet<Object>();
+        private static AssetBundleCreateRequest[] opened;
+        private static AssetBundleRequest reading;
+        private static bool wanted, loading;
+        private static GameObject prefab, gym;
+        private static Material floor;
+        private static Renderer[] shell = Array.Empty<Renderer>(), low = Array.Empty<Renderer>();
+        private static bool shellOff, lowOff;
+        private static (float bias, float near) detailFor;
+        private static int second;
 
-        /// <summary>Puts the gym up. False if that can't be done: its file is missing, or the graphics card can't draw it.</summary>
-        public static bool PutUp(Transform parent, Court court)
+        /// <summary>Gets it from its files, in the background, over some frames. If something is wrong with them, that is in the log.</summary>
+        public static IEnumerator Load()
         {
-            var bundle = Bundle.Open("gym", "gym.bundle");
-            if (!bundle) return false;
-            var prefab = bundle.LoadAllAssets<GameObject>().FirstOrDefault();
-            bundle.Unload(false);
-            if (!prefab) return false;
+            wanted = true;
+            // One that was called off goes on, it can't be stopped. What it brings is as good.
+            while (loading) yield return null;
+            if (prefab || !wanted) yield break;
 
-            loaded.Add(prefab);
-            bool drawable = true;
-            Texture mirror = null;
-            foreach (var renderer in prefab.GetComponentsInChildren<MeshRenderer>(true))
+            var paths = Enumerable.Range(0, Parts + 1).Select(i => Bundle.Find("gym", i == 0 ? "gym.bundle" : $"gym-{i}.bundle")).ToArray();
+            if (paths.Contains(null)) yield break;
+            loading = true;
+            opened = paths.Select(path => AssetBundle.LoadFromFileAsync(path)).ToArray();
+            foreach (var one in opened) yield return one;
+            int closed = Array.FindIndex(opened, one => !one.assetBundle);
+            if (closed < 0)
             {
-                var material = renderer.sharedMaterial;
-                loaded.Add(renderer.GetComponent<MeshFilter>().sharedMesh);
-                loaded.Add(material);
+                reading = opened[0].assetBundle.LoadAllAssetsAsync<GameObject>();
+                yield return reading;
+                Keep(reading.allAssets.OfType<GameObject>().FirstOrDefault());
+                reading = null;
+            }
+            else Log.Warn("the game could not open " + paths[closed]);
+            Close(false);   // left open, the files would take as much memory again as what came out of them
+            if (!wanted) TakeDown();
+        }
+
+        /// <summary>Notes everything the gym is made of, to free it later.</summary>
+        private static void Keep(GameObject made)
+        {
+            if (!made) return;
+            prefab = made;
+            loaded.Add(prefab);
+            foreach (var part in prefab.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                loaded.Add(part.GetComponent<MeshFilter>().sharedMesh);
+                var material = part.sharedMaterial;
+                if (!loaded.Add(material)) continue;
                 loaded.Add(material.shader);
                 foreach (int picture in material.GetTexturePropertyNameIDs()) loaded.Add(material.GetTexture(picture));
-                drawable &= material.shader.isSupported;
-                if (renderer.name != "Floor") continue;
-                mirror = material.GetTexture("_Mirror");
-                material.SetFloat("_BackLine", court.BackLine);
-                material.SetFloat("_DottedLine", court.DottedLine);
             }
-            if (!drawable)
+        }
+
+        private static void Close(bool everything)
+        {
+            foreach (var one in opened)
+                if (one.assetBundle) one.assetBundle.Unload(everything);
+            opened = null;
+            loading = false;
+        }
+
+        /// <summary>Puts it up, once it is loaded. False if that can't be done: a file is missing, or the graphics card can't draw it.</summary>
+        public static bool PutUp(Transform parent, Court court)
+        {
+            if (!prefab) return false;
+            if (prefab.GetComponentsInChildren<MeshRenderer>(true).Any(part => !part.sharedMaterial.shader.isSupported))
             {
                 Log.Warn("the graphics card can't draw the gym");
                 TakeDown();
                 return false;
             }
 
-            Ball.Reflect(mirror);
-            var gym = Object.Instantiate(prefab, parent, false);
-            foreach (var net in gym.GetComponentsInChildren<MeshRenderer>().Where(part => part.name == "Net"))
+            gym = Object.Instantiate(prefab, parent, false);
+            var parts = gym.GetComponentsInChildren<MeshRenderer>(true);
+            floor = parts.First(part => part.name == "Floor").sharedMaterial;
+            Paint(court);
+            Ball.Reflect(floor.GetTexture("_Mirror"));
+
+            // The clocks on the walls, and the one on the school's tower
+            foreach (var hand in gym.GetComponentsInChildren<Transform>(true))
             {
-                // Competitive Adjustments can make the glass behind the hockey goals higher, and takes along what is as
-                // high as the glass. This net is, so it would be pulled up in the corners. It says it is taller than it is.
-                var bounds = net.localBounds;
-                bounds.max += 2f * Vector3.up;
-                net.localBounds = bounds;
+                if (hand.name == "Hour") hands.Add((hand, now => (float)now.TimeOfDay.TotalHours % 12f * 30f));
+                if (hand.name == "Minute") hands.Add((hand, now => (now.Minute + now.Second / 60f) * 6f));
+                if (hand.name == "Second") hands.Add((hand, now => now.Second * 6f));
             }
-            hands.AddRange(gym.GetComponentsInChildren<Transform>().Where(part => part.name == "Hour" || part.name == "Minute"));
-            minute = -1;
+            foreach (var part in parts) StandClear(part);
+            second = -1;
+            detailFor = default;
+            Tick();
+
+            shell = Outside("Shell");
+            low = Outside("Low");
+            RenderPipelineManager.beginCameraRendering += OnDrawing;
             return true;
         }
 
-        /// <summary>Frees the memory. What was put up has to be gone already.</summary>
+        /// <summary>
+        /// Competitive Adjustments can make the glass behind the hockey goals higher, and pulls up with it whatever stands at
+        /// the rink's ends and is about as high as the glass: here the net, doors, wall bars, posters. So those say that they
+        /// are taller than they are.
+        /// </summary>
+        private static void StandClear(MeshRenderer part)
+        {
+            float top = gym.transform.InverseTransformPoint(part.bounds.max).y;
+            if (Mathf.Abs(top - GlassTop) > 1f) return;
+            var bounds = part.localBounds;
+            if (hands.Any(one => part.transform.IsChildOf(one.hand))) bounds.Expand(8f);     // what is up for these now is down later
+            else bounds.Encapsulate(bounds.center + part.transform.InverseTransformDirection(4f * Vector3.up));
+            part.localBounds = bounds;
+        }
+
+        /// <summary>The lines, where this court has them.</summary>
+        public static void Paint(Court court)
+        {
+            if (!floor) return;
+            floor.SetFloat("_BackLine", court.BackLine);
+            floor.SetFloat("_DottedLine", court.DottedLine);
+        }
+
+        /// <summary>Frees the memory. What was put up has to be gone already. What is still being loaded goes once it is there.</summary>
         public static void TakeDown()
         {
+            wanted = false;
+            RenderPipelineManager.beginCameraRendering -= OnDrawing;
             Ball.Reflect(null);
             hands.Clear();
+            shell = low = Array.Empty<Renderer>();
+            shellOff = lowOff = false;
+            prefab = gym = null;
+            floor = null;
             foreach (var thing in loaded)
                 if (thing) Object.DestroyImmediate(thing, true);
             loaded.Clear();
+        }
+
+        /// <summary>For when the mod goes, and nobody is left to wait for what is still being loaded.</summary>
+        public static void Clean()
+        {
+            TakeDown();
+            if (!loading) return;
+            if (reading != null) _ = reading.allAssets;
+            reading = null;
+            Close(true);
+        }
+
+        /// <summary>The clocks show the player's own time, and the graphics settings may have changed.</summary>
+        public static void Tick()
+        {
+            if (!gym) return;
+            SetDetail();
+            var now = DateTime.Now;
+            if (now.Second == second) return;
+            second = now.Second;
+            foreach (var (hand, turned) in hands)
+                if (hand) hand.localRotation = Quaternion.Euler(0f, 0f, -turned(now));
+        }
+
+        /// <summary>
+        /// What stands around is there twice, in full and rough, and the game draws one or the other by how large it
+        /// looks. The graphics settings bend that a lot, so here it is set in metres. With the best ones a thing goes over
+        /// where a pixel is 3 cm of it, or 24 m away: that is what the rough ones are made for.
+        /// </summary>
+        private static void SetDetail()
+        {
+            float bias = QualitySettings.lodBias;
+            float near = bias < 0.5f ? 9f : bias < 1f ? 16f : Mathf.Clamp(Screen.height / 60f, 16f, 24f);
+            if (detailFor == (bias, near)) return;
+            detailFor = (bias, near);
+            foreach (var group in gym.GetComponentsInChildren<LODGroup>(true))
+            {
+                var levels = group.GetLODs();
+                if (levels.Length < 2) continue;
+                // The game measures a thing anew when this is set, and StandClear has made some look taller than they are
+                float size = group.size;
+                var middle = group.localReferencePoint;
+                levels[0].screenRelativeTransitionHeight = Mathf.Clamp(size * bias / (2f * near + size), 0.01f, 0.95f);
+                group.SetLODs(levels);
+                group.size = size;
+                group.localReferencePoint = middle;
+            }
+        }
+
+        /// <summary>The parts of what is outside whose names begin like this.</summary>
+        private static Renderer[] Outside(string name)
+        {
+            var outside = gym.transform.Find("Outside");
+            if (!outside) return Array.Empty<Renderer>();
+            return outside.Cast<Transform>().Where(part => part.name.StartsWith(name)).SelectMany(part => part.GetComponentsInChildren<Renderer>(true)).ToArray();
+        }
+
+        /// <summary>
+        /// What can't be seen from inside isn't drawn for a camera that is there: the hall's outer walls and its roof
+        /// under snow, and for everybody on the court most of the car park, the school and the ground.
+        /// </summary>
+        private static void OnDrawing(ScriptableRenderContext context, Camera camera)
+        {
+            var at = Arena.ToCourt(camera.transform.position);
+            bool inside = Mathf.Abs(at.x) < 33.7f && at.y < 13.2f && Mathf.Abs(at.z) < 52.5f;
+            Leave(shell, inside, ref shellOff);
+            Leave(low, inside && at.y < Sill, ref lowOff);
+        }
+
+        private static void Leave(Renderer[] parts, bool off, ref bool isOff)
+        {
+            if (off == isOff) return;
+            isOff = off;
+            foreach (var part in parts)
+                if (part) part.forceRenderingOff = off;
         }
 
         /// <summary>
@@ -88,17 +251,7 @@ namespace Dodgeball
             Shader.SetGlobalVector(Shift, Arena.ToCourt(Vector3.zero));
         }
 
-        /// <summary>The clocks on the end walls show the player's own time.</summary>
-        public static void TurnClocks()
-        {
-            var now = DateTime.Now;
-            if (now.Minute == minute) return;
-            minute = now.Minute;
-            foreach (var hand in hands)
-                hand.localRotation = Quaternion.Euler(0f, 0f, hand.name == "Hour" ? -30f * (now.Hour + minute / 60f) : -6f * minute);
-        }
-
-        /// <summary>Only the lines, for on the ice when there is no gym.</summary>
+        /// <summary>Only the lines, for on the ice while there is no gym.</summary>
         public static Solid Lines(Court court)
         {
             var lines = new Solid();

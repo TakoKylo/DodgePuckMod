@@ -117,9 +117,9 @@ sealed unsafe class Rays
         }
     }
 
-    /// <summary>The triangle hit first, or -1. <paramref name="any"/>: whichever comes to hand, to see if there is one.</summary>
+    /// <summary>The triangle hit first, or -1. any: whichever comes to hand, to see if there is one. cull: only those that face where the ray comes from, as the game draws them.</summary>
     [SkipLocalsInit]
-    public int Hit(Vector3 origin, Vector3 direction, ref float distance, out float u, out float v, bool any = false)
+    public int Hit(Vector3 origin, Vector3 direction, ref float distance, out float u, out float v, bool any = false, bool cull = false, int skip = -1)
     {
         u = v = 0f;
         int found = -1;
@@ -144,7 +144,7 @@ sealed unsafe class Rays
                 {
                     var p = Vector3.Cross(direction, e2[t]);
                     float det = Vector3.Dot(e1[t], p);
-                    if (det > -1e-12f && det < 1e-12f) continue;
+                    if (det > -1e-12f && det < 1e-12f || cull && det < 0f) continue;
                     float inv = 1f / det;
                     var s = origin - a[t];
                     float uu = Vector3.Dot(s, p) * inv;
@@ -153,7 +153,7 @@ sealed unsafe class Rays
                     float vv = Vector3.Dot(direction, q) * inv;
                     if (vv < 0f || uu + vv > 1f) continue;
                     float d = Vector3.Dot(e2[t], q) * inv;
-                    if (d <= 1e-4f || d >= distance) continue;
+                    if (d <= 1e-4f || d >= distance || id[t] == skip) continue;
                     distance = d; u = uu; v = vv; found = id[t];
                     if (any) return found;
                 }

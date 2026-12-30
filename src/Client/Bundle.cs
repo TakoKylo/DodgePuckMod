@@ -10,10 +10,17 @@ namespace Dodgeball
         /// <summary>Null, with a line in the log, if the file is missing or damaged.</summary>
         public static AssetBundle Open(string folder, string file)
         {
+            string path = Find(folder, file);
+            return path == null ? null : AssetBundle.LoadFromFile(path);
+        }
+
+        /// <summary>Where a file is. Null, with a line in the log, if it is missing or damaged.</summary>
+        public static string Find(string folder, string file)
+        {
             string path = Plugin.File(folder, file);
-            var bundle = IsWhole(path) ? AssetBundle.LoadFromFile(path) : null;
-            if (!bundle) Log.Warn("nothing there, or a damaged file, at " + path);
-            return bundle;
+            if (IsWhole(path)) return path;
+            Log.Warn("nothing there, or a damaged file, at " + path);
+            return null;
         }
 
         /// <summary>

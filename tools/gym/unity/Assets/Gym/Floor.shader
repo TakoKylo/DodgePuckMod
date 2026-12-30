@@ -19,18 +19,21 @@ Shader "Dodgeball/Floor"
         _RedStain ("Red stain", Color) = (0.54, 0.15, 0.15, 1)
         _Wood ("Wood's average", Color) = (0.72, 0.5, 0.31, 1)
         _Warmth ("Warmth", Range(0, 1.5)) = 1
-        _LampPower ("Lamp power", Float) = 18
+        _LampPower ("Lamp power", Float) = 16
         _Relief ("Relief", Float) = 1
         _Polish ("Polish", Float) = 1
     }
     SubShader
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" }
+        HLSLINCLUDE
+        #pragma target 4.5
+        #define OWN float4 _BlueLine, _RedLine, _MiddleLine, _ThinLine, _BlueStain, _RedStain, _Wood; float _BackLine, _DottedLine, _Warmth, _LampPower, _Relief, _Polish;
+        ENDHLSL
         Pass
         {
             Tags { "LightMode" = "UniversalForwardOnly" }
             HLSLPROGRAM
-            #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
@@ -41,8 +44,6 @@ Shader "Dodgeball/Floor"
             Texture2D _BoardsRelief; SamplerState sampler_BoardsRelief;
             Texture2D _Court; SamplerState sampler_Court;
             Texture2D _Marks; SamplerState sampler_Marks;
-            float _BackLine, _DottedLine, _Warmth, _Relief, _Polish;
-            float4 _BlueLine, _RedLine, _MiddleLine, _ThinLine, _BlueStain, _RedStain, _Wood;
 
             // ---- boards: the same sums as Textures.Pick ----
             #define BOARD 0.082
@@ -178,7 +179,7 @@ Shader "Dodgeball/Floor"
                     r.y = max(r.y, 0.004);
                     seen += 0.5 * Mirror(i.hall, r, max(0.012, a * 2.2 * lerp(1, nv, 0.7) + 0.6 * spread));
                 }
-                float3 shine = seen + Lamps(i.hall, n, view, a) * float3(1, 0.97, 0.9);
+                float3 shine = seen + Lamps(i.hall, n, view, a) * (_LampPower * float3(1, 0.97, 0.9));
                 // Where someone stands, their dark shape hides some of what is mirrored
                 shine *= lerp(1, shadow, 0.45) * lerp(1, open, 0.7);
 
@@ -191,7 +192,6 @@ Shader "Dodgeball/Floor"
             Tags { "LightMode" = "DepthOnly" }
             ColorMask R
             HLSLPROGRAM
-            #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment FragDepth
             #include "Gym.hlsl"
@@ -201,7 +201,6 @@ Shader "Dodgeball/Floor"
         {
             Tags { "LightMode" = "DepthNormals" }
             HLSLPROGRAM
-            #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment FragNormal
             #include "Gym.hlsl"

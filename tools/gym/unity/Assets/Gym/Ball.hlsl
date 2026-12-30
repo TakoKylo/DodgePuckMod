@@ -5,7 +5,7 @@
 TextureCube _Skin; SamplerState sampler_Skin;           // colour; how smooth
 TextureCube _Relief; SamplerState sampler_Relief;       // slopes as the ball sees them; how open
 Texture2D _Ink; SamplerState sampler_Ink;
-float _Word, _Age, _BackLine;
+float _Word, _Age, _BackLine, _LampPower;
 float _DodgeballHall;       // 1 with the gym around it, 0 in the plain arena
 
 #define STEEPEST 0.8        // the same as in Ball.cs
@@ -89,7 +89,7 @@ float4 FragBall(OnBall i) : SV_Target
     float under = 1 - hidden * saturate(0.5 - r.y * 1.5);
     [branch] if (_DodgeballHall > 0.5) shine = Mirror(place, r, a * 2.2) * under;
     else shine = lerp(float3(0.5, 0.52, 0.56), 0.3, saturate(r.y * 2 + 0.5)) * under;
-    [branch] if (r.y > 0.01) shine += Lamps(place, n, view, a) * float3(1, 0.97, 0.9) * lerp(0.35, 1, i.lit);
+    [branch] if (r.y > 0.01) shine += Lamps(place, n, view, a) * (_LampPower * float3(1, 0.97, 0.9)) * lerp(0.35, 1, i.lit);
     return float4(Shown(albedo * light * (1 - mirror) + shine * mirror), 1);
 }
 

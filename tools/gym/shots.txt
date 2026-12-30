@@ -1,0 +1,7 @@
+# name eye target field-of-view: views for the quick pictures (hall <quality> <names>) and for ask
+side -6,1.9,6 22,1.4,14 80
+corner 4,1.9,26 17,1.4,43 80
+high -12,9,2 8,0,40 80
+long 3,1.9,-34 0,2.5,45 80
+red 5,1.9,-22 -6,3,-45 80
+outside 24.2,3.2,24 29,0.6,45 80

@@ -10,6 +10,16 @@ static class Textures
     public const int BoardRows = 32, BoardPixels = 48, BoardLength = 3072;
     public const float BoardWidth = 0.082f, BoardRepeat = BoardLength / (BoardPixels / BoardWidth);     // metres
 
+    /// <summary>Which picture a material shows, and if it has colours of its own: else the tint is the colour.</summary>
+    public static readonly Dictionary<Mat, (string file, bool own)> Of = new()
+    {
+        [Mat.Block] = ("block", false), [Mat.Vinyl] = ("vinyl", false), [Mat.Deck] = ("deck", false), [Mat.Tiles] = ("tiles", false), [Mat.Timber] = ("timber", false), [Mat.Paint] = ("paint", false),
+        [Mat.Concrete] = ("concrete", false), [Mat.Corrugated] = ("corrugated", false), [Mat.Steel] = ("steel", false), [Mat.Cloth] = ("cloth", false), [Mat.Rubber] = ("rubber", false), [Mat.Wood] = ("wood", false), [Mat.Snow] = ("snow", false),
+        [Mat.Print] = ("print", true), [Mat.Felt] = ("print", true), [Mat.Small] = ("small", true), [Mat.Balls] = ("balls", true),
+    };
+
+    static float Hash(int x, int y) => Model.Random(x, y);
+
     static Img Read(string sources, string id, string what, bool data = true) =>
         Img.Load(Directory.EnumerateFiles(Path.Combine(sources, id), $"*_{what}.jpg").First(), data);
 
@@ -34,11 +44,35 @@ static class Textures
 
     static float Luma(Vector4 c) => Img.Luma(c);
 
+    /// <summary>
+    /// The pictures of what small things are made of as the slices of one, so that the game can draw them in one go (Export.Stuffs).
+    /// All of a size, in rows from the top: smaller ones lie in their slice several times. The relief without a name is flat.
+    /// </summary>
+    static void Stack(string folder)
+    {
+        string[] stuffs = ["paint", "steel", "rubber", "cloth", "wood", "vinyl"];
+        void Grid(string name, int across, int size, string[] slices)
+        {
+            int width = across * size, height = (slices.Length + across - 1) / across * size; var sheet = new byte[width * height * 4];
+            for (int i = 0; i < slices.Length; i++)
+            {
+                var (w, h, bytes) = slices[i] == "" ? (1, 1, new byte[] { 128, 128, 255, 255 }) : Img.Raw(Path.Combine(folder, slices[i] + ".png"));
+                for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) Buffer.BlockCopy(bytes, (y % h * w + x % w) * 4, sheet, ((i / across * size + y) * width + i % across * size + x) * 4, 4);
+            }
+            Img.Save(Path.Combine(folder, name + ".png"), width, height, sheet);
+        }
+        Parallel.Invoke(() => Grid("stuff", 3, 1024, stuffs), () => Grid("stuff_n", 4, 512, [.. stuffs.Select(s => s + "_n"), "felt_n", ""]));
+    }
+
     public static void Make(string sources, string wood, string to)
     {
+        Directory.CreateDirectory(to);
         Parallel.Invoke(
             () => Boards(wood, sources, to), () => Bricks(sources, to), () => Vinyl(sources, to), () => Deck(sources, to),
-            () => Rubber(sources, to), () => Paint(sources, to), () => Timber(sources, to), () => Marks(sources, to), () => Cloth(sources, to));
+            () => Tiles(sources, to), () => Paint(sources, to), () => Timber(sources, to), () => Marks(sources, to), () => Felt(sources, to),
+            () => Concrete(sources, to), () => Corrugated(sources, to), () => Steel(sources, to), () => Cloth(sources, to), () => Rubber(sources, to), () => Wood(sources, to), () => Snow(sources, to),
+            () => Hills.Picture(4096, 512).Save(Path.Combine(to, "hills.png")));
+        Stack(to);
     }
 
     // ---- the court's boards ----
@@ -257,21 +291,27 @@ static class Textures
         normal.Each((x, y, n) => new Vector4(n.X, n.Y, 0.25f + 0.75f * shade[x, y].X, 1f)).Save(Path.Combine(to, "deck_n.png"), true);
     }
 
-    static void Rubber(string sources, string to)
+    /// <summary>Vinyl tiles as schools have them: chips of lighter and darker vinyl rolled into each, a quarter turned from one to the next. 37.5 cm, four to a side.</summary>
+    static void Tiles(string sources, string to)
     {
-        Img color = Read(sources, "Rubber003", "Color", false), normal = Read(sources, "Rubber003", "NormalGL");
-        float average = Luma(color.Average()); var stains = Read(sources, "Concrete046", "Roughness").Resize(1024, 1024).Blur(6); float stainsAverage = stains.Average().X;
-        // Tiles of 0.75 m: two to a side of the picture's 1.5, each turned its own way
-        int n = color.W / 2;
-        var made = color.Each((x, y, _) =>
+        const int size = 2048, n = size / 4; var worn = Read(sources, "Concrete046", "Roughness").Resize(size, size).Blur(10); float wornAverage = worn.Average().X; var scuffed = Read(sources, "SurfaceImperfections013", "Color").Resize(size, size); float scuffedAverage = scuffed.Average().X;
+        static float Step(float a, float b, float v) { float t = Clamp((v - a) / (b - a)); return t * t * (3f - 2f * t); }
+        // Within a tile: which one, where along its streaks and across them, how far from its edge
+        static (int k, float a, float b, float seam) In(int x, int y) { int tx = x / n, ty = y / n; float lx = x % n, ly = y % n; bool turned = (tx + ty) % 2 == 1; return (tx + ty * 4, turned ? ly : lx, turned ? lx : ly, MathF.Min(MathF.Min(lx, n - 1 - lx), MathF.Min(ly, n - 1 - ly))); }
+        var made = new Img(size, size).Each((x, y, _) =>
         {
-            int tx = x / n, ty = y / n, k = tx + ty * 2; int lx = x % n, ly = y % n; (lx, ly) = k switch { 0 => (lx, ly), 1 => (ly, n - 1 - lx), 2 => (n - 1 - lx, ly), _ => (n - 1 - ly, lx) };
-            var c = color[lx * 2, ly * 2]; float seam = MathF.Min(MathF.Min(x % n, n - 1 - x % n), MathF.Min(y % n, n - 1 - y % n));
-            float flecks = MathF.Pow(Luma(c) / average, 0.6f), v = Even * (0.68f + 0.32f * flecks) * (seam < 1.5f ? 0.55f : 1f) * (1f + (Model.Random(k, 5) - 0.5f) * 0.12f) * (1f + 0.8f * (stains[x, y].X / stainsAverage - 1f));
-            return new Vector4(v * 0.99f, v, v * 1.01f, 0.32f + 0.5f * (stains[x, y].X / stainsAverage - 1f));
+            var (k, a, b, seam) = In(x, y); float warp = 1.6f * Hills.Noise(a / 46f + k * 3.7f, b / 46f, 5), large = Hills.Noise(a / 30f + k * 17.3f + warp, b / 12f + k * 9.1f + warp, 31), small = Hills.Noise(a / 13f + k * 5.1f, b / 6f + k * 2.7f + warp, 32);
+            float chip = 0.17f * Step(0.66f, 0.70f, large) - 0.24f * Step(0.33f, 0.29f, large) + 0.13f * Step(0.72f, 0.76f, small) - 0.17f * Step(0.26f, 0.22f, small), cloud = 0.10f * (Hills.Noise(a / 170f + k, b / 80f + k * 2.3f, 33) - 0.5f);
+            float wear = worn[x, y].X / wornAverage - 1f, mark = MathF.Max(0f, scuffed[x, y].X / scuffedAverage - 1f), v = Even * (1f + (Model.Random(k, 5) - 0.5f) * 0.08f) * (1f + chip + cloud) * (seam < 1.6f ? 0.42f : 1f - 0.12f * MathF.Exp(-seam / 9f)) * (1f - 0.35f * MathF.Abs(wear)) * (1f - 0.10f * MathF.Min(1f, mark));
+            return new Vector4(v * (1f + 0.05f * chip), v, v * (1f - 0.06f * chip), Clamp((seam < 1.6f ? 0.15f : 0.55f) - 0.45f * MathF.Max(0f, wear) - 0.16f * MathF.Min(1f, mark)));
         });
-        Balance(made); made.Save(Path.Combine(to, "rubber.png"));
-        normal.Each((x, y, v) => { float seam = MathF.Min(MathF.Min(x % n, n - 1 - x % n), MathF.Min(y % n, n - 1 - y % n)); return new Vector4(v.X, v.Y, seam < 1.5f ? 0.5f : 1f, 1f); }).Save(Path.Combine(to, "rubber_n.png"), true);
+        Balance(made); made.Save(Path.Combine(to, "tiles.png"));
+        // Each lies a little askew, and none is quite flat
+        new Img(size, size).Each((x, y, _) =>
+        {
+            var (k, _, _, seam) = In(x, y); float lx = x % n, ly = y % n; float H(float u, float v) => 3.2f * Hills.Noise(u / 62f + k * 3.1f, v / 62f + k * 7.7f, 35) + 0.5f * Hills.Noise(u / 13f + k, v / 13f, 36); float ex = H(lx + 1f, ly) - H(lx - 1f, ly), ey = H(lx, ly + 1f) - H(lx, ly - 1f);
+            return new Vector4(Clamp(0.5f + (Model.Random(k, 7) - 0.5f) * 0.012f - 0.06f * ex), Clamp(0.5f + (Model.Random(k, 8) - 0.5f) * 0.012f + 0.06f * ey), seam < 1.6f ? 0.5f : 1f, 1f);
+        }).Save(Path.Combine(to, "tiles_n.png"), true);
     }
 
     static void Paint(string sources, string to)
@@ -306,10 +346,10 @@ static class Textures
         Normals(made.W, made.H, height, 1f / 1024f, _ => 1f).Save(Path.Combine(to, "timber_n.png"), true);
     }
 
-    static void Cloth(string sources, string to)
+    static void Felt(string sources, string to)
     {
         var normal = Read(sources, "Fabric030", "NormalGL"); var shade = Read(sources, "Fabric030", "AmbientOcclusion");
-        normal.Each((x, y, n) => new Vector4(Clamp((n.X - 0.5f) * 0.6f + 0.5f), Clamp((n.Y - 0.5f) * 0.6f + 0.5f), 0.5f + 0.5f * shade[x, y].X, 1f)).Resize(512, 512).Save(Path.Combine(to, "cloth_n.png"), true);
+        normal.Each((x, y, n) => new Vector4(Clamp((n.X - 0.5f) * 0.6f + 0.5f), Clamp((n.Y - 0.5f) * 0.6f + 0.5f), 0.5f + 0.5f * shade[x, y].X, 1f)).Resize(512, 512).Save(Path.Combine(to, "felt_n.png"), true);
     }
 
     /// <summary>Scuffs (red), smears (green), soft spots (blue): laid over everything at sizes that don't fit each other, against repeats.</summary>
@@ -330,6 +370,108 @@ static class Textures
         {
             float k = Even / Luma(img.Average());
             for (int i = 0; i < img.P.Length; i++) { var p = img.P[i]; img.P[i] = new Vector4(MathF.Min(1f, p.X * k), MathF.Min(1f, p.Y * k), MathF.Min(1f, p.Z * k), p.W); }
+        }
+    }
+
+    // ---- what the smaller things are made of ----
+
+    static void Concrete(string sources, string to)
+    {
+        const string id = "Concrete046"; const int size = 1024;
+        Img color = Read(sources, id, "Color", false).Resize(size, size), rough = Read(sources, id, "Roughness").Resize(size, size), normal = Read(sources, id, "NormalGL").Resize(size, size);
+        var average = color.Average(); float roughAverage = rough.Average().X;
+        var made = color.Each((x, y, c) => new Vector4(c.X / average.X * Even, c.Y / average.Y * Even, c.Z / average.Z * Even, Clamp(0.52f - (rough[x, y].X - roughAverage) * 1.1f)));
+        Neutral(made); made.Save(Path.Combine(to, "concrete.png"));
+        normal.Each((x, y, n) => new Vector4(Clamp((n.X - 0.5f) * 0.8f + 0.5f), Clamp((n.Y - 0.5f) * 0.8f + 0.5f), 1f, 1f)).Save(Path.Combine(to, "concrete_n.png"), true);
+    }
+
+    /// <summary>Trapezoid sheeting, four ribs in 1.2 m, running up v. Streaks where water ran, and rust at the screws.</summary>
+    static void Corrugated(string sources, string to)
+    {
+        const string id = "CorrugatedSteel007A"; const int size = 1024;
+        Img color = Read(sources, id, "Color", false).Resize(size, size), rough = Read(sources, id, "Roughness").Resize(size, size), normal = Read(sources, id, "NormalGL").Resize(size, size), shade = Read(sources, id, "AmbientOcclusion").Resize(size, size), height = Read(sources, id, "Displacement").Resize(size, size);
+        Img streaks = Read(sources, "Concrete046", "Roughness").Resize(size, size).Blur(2, 60), low = color.Blur(90);
+        var average = color.Average(); float streakAverage = streaks.Average().X, heightAverage = height.Average().X, roughAverage = rough.Average().X;
+        var made = color.Each((x, y, c) =>
+        {
+            // The scan is teal: only its shades and its rust are of use
+            float l = MathF.Pow(Luma(c) / Luma(low[x, y]), 0.8f), rust = Clamp((c.X / MathF.Max(0.01f, c.Z) - average.X / average.Z) * 1.4f - 0.15f), k = l * (1f + 0.45f * (streaks[x, y].X / streakAverage - 1f)) * (0.62f + 0.38f * Clamp((height[x, y].X - heightAverage) * 2f + 0.5f));
+            var v = Vector4.Lerp(new Vector4(k, k, k, 0f) * Even, new Vector4(0.30f, 0.17f, 0.10f, 0f), rust * 0.8f); v.W = Clamp(0.50f - (rough[x, y].X - roughAverage) * 0.6f - 0.35f * rust); return v;
+        });
+        Neutral(made); made.Save(Path.Combine(to, "corrugated.png"));
+        normal.Each((x, y, n) => new Vector4(n.X, n.Y, 0.25f + 0.75f * shade[x, y].X, 1f)).Save(Path.Combine(to, "corrugated_n.png"), true);
+    }
+
+    static void Cloth(string sources, string to)
+    {
+        Img normal = Read(sources, "Fabric030", "NormalGL").Resize(512, 512), shade = Read(sources, "Fabric030", "AmbientOcclusion").Resize(512, 512), crush = Read(sources, "Concrete046", "Roughness").Resize(512, 512).Blur(5);
+        float crushAverage = crush.Average().X;
+        var made = shade.Each((x, y, s) => { float v = Even * (0.75f + 0.25f * s.X) * (1f + 0.6f * (crush[x, y].X / crushAverage - 1f)); return new Vector4(v, v, v, 0.18f); });
+        Neutral(made); made.Save(Path.Combine(to, "cloth.png"));
+        normal.Each((x, y, n) => new Vector4(Clamp((n.X - 0.5f) * 0.6f + 0.5f), Clamp((n.Y - 0.5f) * 0.6f + 0.5f), 0.6f + 0.4f * shade[x, y].X, 1f)).Save(Path.Combine(to, "cloth_n.png"), true);
+    }
+
+    static void Rubber(string sources, string to)
+    {
+        const string id = "Rubber003"; Img color = Read(sources, id, "Color", false).Resize(512, 512), normal = Read(sources, id, "NormalGL").Resize(512, 512), rough = Read(sources, id, "Roughness").Resize(512, 512);
+        float average = Luma(color.Average()), roughAverage = rough.Average().X;
+        var made = color.Each((x, y, c) => { float v = Even * (1f + 0.8f * (Luma(c) / average - 1f)); return new Vector4(v, v, v, Clamp(0.34f - (rough[x, y].X - roughAverage) * 0.7f)); });
+        Neutral(made); made.Save(Path.Combine(to, "rubber.png"));
+        normal.Each((x, y, n) => new Vector4(n.X, n.Y, 1f, 1f)).Save(Path.Combine(to, "rubber_n.png"), true);
+    }
+
+    /// <summary>Wood that was brushed and oiled, its grain along u. What kind it is, its tint says. 0.8 m of it.</summary>
+    static void Wood(string sources, string to)
+    {
+        const string id = "Wood049"; const int size = 1024;
+        Img color = Read(sources, id, "Color", false).Resize(size, size), rough = Read(sources, id, "Roughness").Resize(size, size), normal = Read(sources, id, "NormalGL").Resize(size, size);
+        var average = color.Average(); float roughAverage = rough.Average().X;
+        var made = color.Each((x, y, c) => { float l = Luma(c) / Luma(average); return new Vector4(Even * MathF.Pow(l, 0.95f), Even * MathF.Pow(l, 1.06f), Even * MathF.Pow(l, 1.2f), Clamp(0.42f - (rough[x, y].X - roughAverage) * 0.9f)); });
+        Neutral(made); made.Save(Path.Combine(to, "wood.png"));
+        normal.Resize(512, 512).Each((x, y, n) => new Vector4(Clamp((n.X - 0.5f) * 0.6f + 0.5f), Clamp((n.Y - 0.5f) * 0.6f + 0.5f), 1f, 1f)).Save(Path.Combine(to, "wood_n.png"), true);
+    }
+
+    /// <summary>Snow that the wind has packed. 2.6 m of it.</summary>
+    static void Snow(string sources, string to)
+    {
+        const string id = "Snow010A"; const int size = 512;
+        Img color = Read(sources, id, "Color", false).Resize(size, size), normal = Read(sources, id, "NormalGL").Resize(size, size), height = Read(sources, id, "Displacement").Resize(size, size);
+        // Only what is small in it: larger shapes would show as stripes over the fields
+        Img low = color.Blur(26), deep = height.Blur(26);
+        var made = color.Each((x, y, c) => { float v = Even * (1f + 0.9f * (Luma(c) / Luma(low[x, y]) - 1f)) * (1f + 0.5f * (height[x, y].X - deep[x, y].X)); return new Vector4(v * 0.985f, v, v * 1.02f, 0.3f); });
+        Neutral(made); made.Save(Path.Combine(to, "snow.png"));
+        normal.Each((x, y, n) => new Vector4(n.X, n.Y, 1f, 1f)).Save(Path.Combine(to, "snow_n.png"), true);
+    }
+
+    static void Steel(string sources, string to)
+    {
+        // Aluminium and plated steel: brushed along u, with fingerprints and dull spots
+        const int size = 512; Img smear = Read(sources, "Fingerprints002", "Color").Resize(size, size), spots = Read(sources, "Concrete046", "Roughness").Resize(size, size).Blur(4);
+        float smearAverage = smear.Average().X, spotsAverage = spots.Average().X;
+        var streak = new float[size]; for (int y = 0; y < size; y++) streak[y] = Hash(y, 71) + 0.5f * Hash(y / 3, 72);
+        var height = new float[size * size];
+        var made = new Img(size, size);
+        Parallel.For(0, size, y =>
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float s = streak[y] / 1.5f - 0.5f, wobble = 0.5f + 0.5f * MathF.Sin(x * MathF.Tau / size + y * 0.9f), dull = Math.Clamp(spots[x, y].X / spotsAverage - 1f, -0.5f, 0.5f), hand = smear[x, y].X - smearAverage;
+                float v = Even * (1f + 0.05f * s * wobble - 0.25f * dull);
+                made.P[y * size + x] = new Vector4(v, v, v, Clamp(0.72f - 0.12f * s * wobble - 0.35f * hand - 0.5f * MathF.Max(0f, dull)));
+                height[y * size + x] = s * wobble * 0.000012f;
+            }
+        });
+        Neutral(made); made.Save(Path.Combine(to, "steel.png"));
+        Normals(size, size, height, 0.5f / size, _ => 1f).Save(Path.Combine(to, "steel_n.png"), true);
+    }
+
+    /// <summary>The same for each colour of its own: whatever hue the picture had goes. Average <see cref="Even"/>.</summary>
+    static void Neutral(Img img)
+    {
+        for (int pass = 0; pass < 3; pass++)
+        {
+            var a = img.Average(); var k = new Vector4(Even / a.X, Even / a.Y, Even / a.Z, 1f);
+            for (int i = 0; i < img.P.Length; i++) { var p = img.P[i]; img.P[i] = new Vector4(MathF.Min(1f, p.X * k.X), MathF.Min(1f, p.Y * k.Y), MathF.Min(1f, p.Z * k.Z), p.W); }
         }
     }
 }

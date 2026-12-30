@@ -4,18 +4,20 @@ using SkiaSharp;
 /// <summary>Printed and painted things: signs, banners, papers. Drawn here, packed into one picture.</summary>
 sealed class Atlas
 {
-    public readonly int Size;
+    public readonly int Size, High;
+    readonly SKColor ground;
     readonly SKBitmap bitmap;
     readonly SKCanvas canvas;
     readonly Dictionary<string, SKRectI> places = new();
-    int shelfX = 4, shelfY = 4, shelfH;
+    readonly int[] line;        // how far down it is full, for every fourth pixel across
 
-    public Atlas(int size)
+    /// <summary>"clear": for prints that let through what is behind them.</summary>
+    public Atlas(int size, int high, bool clear = false)
     {
-        Size = size;
-        bitmap = new SKBitmap(new SKImageInfo(size, size, SKColorType.Rgba8888, SKAlphaType.Premul));
+        Size = size; High = high; line = new int[size / 4]; ground = clear ? SKColors.Transparent : SKColors.Gray;
+        bitmap = new SKBitmap(new SKImageInfo(size, high, SKColorType.Rgba8888, SKAlphaType.Premul));
         canvas = new SKCanvas(bitmap);
-        canvas.Clear(new SKColor(128, 128, 128, 255));
+        canvas.Clear(ground);
     }
 
     static readonly Dictionary<string, SKTypeface> faces = new();
@@ -31,30 +33,32 @@ sealed class Atlas
     /// <summary>Where a picture is, as texture coordinates: left, bottom, right, top.</summary>
     public Vector4 this[string name]
     {
-        get { var r = places[name]; return new Vector4(r.Left / (float)Size, 1f - r.Bottom / (float)Size, r.Right / (float)Size, 1f - r.Top / (float)Size); }
+        get { var r = places[name]; return new Vector4(r.Left / (float)Size, 1f - r.Bottom / (float)High, r.Right / (float)Size, 1f - r.Top / (float)High); }
     }
     public Vector2 Pixels(string name) => new(places[name].Width, places[name].Height);
     public float Aspect(string name) => places[name].Width / (float)places[name].Height;
 
     public void Add(string name, int w, int h, Action<SKCanvas, float, float> draw)
     {
-        if (shelfX + w + 4 > Size) { shelfX = 4; shelfY += shelfH + 8; shelfH = 0; }
-        if (shelfY + h + 4 > Size) throw new InvalidOperationException("the atlas is full at " + name);
-        var place = SKRectI.Create(shelfX, shelfY, w, h);
+        // Into the lowest gap that is wide enough
+        int cells = (w + 8 + 3) / 4, best = int.MaxValue, at = -1;
+        for (int x = 0; x + cells <= line.Length; x++) { int top = 0; for (int k = x; k < x + cells && top < best; k++) top = Math.Max(top, line[k]); if (top < best) { best = top; at = x; } }
+        if (at < 0 || best + h + 8 > High) throw new InvalidOperationException("the atlas is full at " + name);
+        for (int k = at; k < at + cells; k++) line[k] = best + h + 8;
+        var place = SKRectI.Create(at * 4 + 4, best + 4, w, h);
         places[name] = place;
-        shelfX += w + 8; shelfH = Math.Max(shelfH, h);
         // Drawn on its own first, so that its edge can be carried on outwards: small sizes of the picture mix neighbours.
         using var own = new SKBitmap(new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Premul));
-        using (var c = new SKCanvas(own)) { c.Clear(SKColors.Gray); draw(c, w, h); }
+        using (var c = new SKCanvas(own)) { c.Clear(ground); draw(c, w, h); }
         using var image = SKImage.FromBitmap(own);
         var sampling = new SKSamplingOptions(SKFilterMode.Nearest);
-        foreach (int dx in new[] { -4, 4, 0 }) foreach (int dy in new[] { -4, 4, 0 })
+        if (ground.Alpha > 0) foreach (int dx in new[] { -4, 4, 0 }) foreach (int dy in new[] { -4, 4, 0 })
             canvas.DrawImage(image, SKRect.Create(place.Left + dx, place.Top + dy, w, h), sampling);
         canvas.DrawImage(image, SKRect.Create(place.Left, place.Top, w, h), sampling);
     }
 
     public Img Picture() => Img.From(bitmap);
-    public float Used => (shelfY + shelfH) / (float)Size;
+    public float Used => line.Max() / (float)High;
 
     // ---- drawing helpers ----
 
@@ -100,6 +104,9 @@ sealed class Atlas
 /// <summary>Letters as distances to their edge, so that they stay sharp from up close. For what is painted on walls.</summary>
 sealed class Letters
 {
+    /// <summary>How high the picture of them is. A power of two: others can't be packed with their smaller copies.</summary>
+    public const int High = 512;
+
     public readonly int W, H;
     public const float Reach = 10f;     // pixels from the edge to the end of the scale
     readonly float[] value;
@@ -117,9 +124,15 @@ sealed class Letters
     /// <summary>One line of text, h pixels high with its border.</summary>
     public void Add(string name, string text, string face, int h, float spacing = 0f)
     {
-        const int fine = 4;
+        using var path = Text(text, face, spacing);
+        Add(name, path, h, 0f);
+    }
+
+    /// <summary>The outline of a line of text, 400 units to the size of the letters.</summary>
+    public static SKPath Text(string text, string face, float spacing = 0f)
+    {
         using var font = new SKFont(Atlas.Face(face), 400f) { Edging = SKFontEdging.Antialias };
-        using var path = new SKPath();
+        var path = new SKPath();
         float at = 0f;
         foreach (var letter in text)
         {
@@ -127,11 +140,18 @@ sealed class Letters
             path.AddPath(one);
             at += font.MeasureText(letter.ToString()) + spacing * 400f;
         }
+        return path;
+    }
+
+    /// <summary>Any outline. Without a scale it is made to fit the height.</summary>
+    public void Add(string name, SKPath path, int h, float scale)
+    {
+        const int fine = 4;
         var box = path.TightBounds;
-        float scale = (h - 2f * Reach) / box.Height;
+        if (scale <= 0f) scale = (h - 2f * Reach) / box.Height;
         int w = (int)MathF.Ceiling(box.Width * scale + 2f * Reach);
         if (x + w > W) { x = 2; y += line + 2; line = 0; }
-        if (x + w > W || y + h > H) throw new InvalidOperationException($"no room for \"{text}\": {w} x {h}");
+        if (x + w > W || y + h > H) throw new InvalidOperationException($"no room for \"{name}\": {w} x {h}");
         using var bitmap = new SKBitmap(new SKImageInfo(w * fine, h * fine, SKColorType.Gray8, SKAlphaType.Opaque));
         using (var c = new SKCanvas(bitmap))
         {

@@ -1,20 +1,56 @@
 using System.Diagnostics;
 using System.Numerics;
 
+/// <summary>Something that gives light, for the bake. What is seen of it is modelled apart from this.</summary>
+sealed class Lamp
+{
+    public enum Form { Disc, Panel, Bulb, Tube, Spot }
+
+    public Form Shape;
+    public int Zones;                   // bits: which zones it reaches
+    public Vector3 At, U, V, N;         // U and V: half its size each way (a tube: U is half its length)
+    public float Radius, Area, Inner, Outer;
+    public Vector3 Color;               // what it shines with, per area
+    public float Strength;
+
+    public static int Bit(Zone zone) => 1 << (int)zone;
+
+    Lamp Done(Zone zone, float area)
+    {
+        if (Zones == 0) Zones = Bit(zone);
+        Area = area; Strength = Vector3.Dot(Color, new(0.2126f, 0.7152f, 0.0722f)) * area;
+        return this;
+    }
+
+    public static Lamp Disc(Zone zone, Vector3 at, Vector3 facing, float radius, Vector3 color) { var (n, u, v) = Model.Axes(facing); return new Lamp { Shape = Form.Disc, At = at, N = n, U = u * radius, V = v * radius, Radius = radius, Color = color }.Done(zone, MathF.PI * radius * radius); }
+    /// <summary>Half a side each way; it shines to where cross(u, v) points.</summary>
+    public static Lamp Panel(Zone zone, Vector3 at, Vector3 u, Vector3 v, Vector3 color) => new Lamp { Shape = Form.Panel, At = at, U = u, V = v, N = Vector3.Normalize(Vector3.Cross(u, v)), Radius = MathF.Max(u.Length(), v.Length()), Color = color }.Done(zone, 4f * u.Length() * v.Length());
+    public static Lamp Bulb(Zone zone, Vector3 at, float radius, Vector3 color) => new Lamp { Shape = Form.Bulb, At = at, Radius = radius, Color = color }.Done(zone, MathF.PI * radius * radius);
+    public static Lamp Tube(Zone zone, Vector3 from, Vector3 to, float radius, Vector3 color) => new Lamp { Shape = Form.Tube, At = (from + to) / 2f, U = (to - from) / 2f, N = Vector3.Normalize(to - from), Radius = (to - from).Length() / 2f, Color = color }.Done(zone, 2f * radius * (to - from).Length());
+    /// <summary>From a point, into a cone: full inside the inner angle, gone at the outer one (degrees from the middle). Color is per steradian.</summary>
+    public static Lamp Spot(Zone zone, Vector3 at, Vector3 towards, float inner, float outer, Vector3 color, float radius = 0.06f) => new Lamp { Shape = Form.Spot, At = at, N = Vector3.Normalize(towards), Radius = radius, Inner = MathF.Cos(inner * MathF.PI / 180f), Outer = MathF.Cos(outer * MathF.PI / 180f), Color = color }.Done(zone, 1f);
+
+    /// <summary>One of so many equal parts of it.</summary>
+    public Lamp Piece(Vector3 at, Vector3 u, Vector3 v, int count)
+    {
+        var one = (Lamp)MemberwiseClone(); one.At = at; one.U = u; one.V = v; one.Area = Area / count; one.Strength = Strength / count;
+        one.Radius = Shape == Form.Tube ? u.Length() : MathF.Max(u.Length(), v.Length()); return one;
+    }
+
+}
+
 /// <summary>
-/// Works out the light: what comes straight from the lamps, and what every surface passes on.
-/// In units where a white surface with light 1 is white on screen.
+/// Works out the light: what comes straight from the lamps, and what every surface passes on. In units where a white
+/// surface with light 1 is white on screen.
 /// </summary>
 sealed class Baker
 {
-    public sealed record Lamp(Vector3 Centre, float Radius);
-
-    public readonly List<Lamp> Lamps = new();
-    public Vector3 LampColor = new(1f, 0.97f, 0.9f);
-    public float LampRadiance = 18f;
-    /// <summary>More than surfaces really pass on: a hall this size would be gloomy under its roof.</summary>
-    public float Generous = 1.25f;
-    public Vector3 Outside = new(0.03f, 0.05f, 0.1f);   // the night, through the windows
+    public List<Lamp> Lamps = new();
+    /// <summary>More than surfaces really pass on: big rooms would be gloomy under their ceilings.</summary>
+    public float Generous = 1.2f;
+    /// <summary>Where nothing is any more: around things that stand apart even light, so that their corners get darker, else the evening.</summary>
+    static Vector3 Beyond(Vector3 p, Vector3 d) => p.X > 400f ? new(0.45f) : Evening.Light(d);
+    const float Far = 1500f;
     public int DirectRays = 96, BounceRays = 144, Bounces = 3;
     public Func<Mat, Vector3, Vector2, Vector4> Albedo;     // material, place, texture coordinate: colour to multiply the tint by
 
@@ -23,32 +59,42 @@ sealed class Baker
     readonly int[] partOf, indexOf;     // of each triangle
     readonly Rays rays;
     readonly Vector3[] normals;
+    readonly int[] shinePart, shineIndex;
+    readonly Rays shines;               // what shines by itself: for pictures, not for the light
     readonly ParallelOptions options = new() { MaxDegreeOfParallelism = Math.Max(4, Environment.ProcessorCount - 4) };
+    Lamp[][] house;                     // by zone
 
     public Baker(Model model)
     {
         this.model = model;
         parts = model.Parts.Values.ToArray();
+        (rays, partOf, indexOf, normals) = Tree(mat => mat is not (Mat.Clear or Mat.Glow or Mat.Letters or Mat.Lettering or Mat.Stencil or Mat.Net or Mat.Bars or Mat.Halo or Mat.Leaf or Mat.Sky or Mat.Flake or Mat.Hill));
+        (shines, shinePart, shineIndex, _) = Tree(mat => mat is Mat.Glow);
+        Console.WriteLine($"{partOf.Length} triangles stop light, {shinePart.Length} shine");
+    }
+
+    (Rays, int[], int[], Vector3[]) Tree(Func<Mat, bool> which)
+    {
         var a = new List<Vector3>(); var b = new List<Vector3>(); var c = new List<Vector3>(); var n = new List<Vector3>();
         var p = new List<int>(); var x = new List<int>();
         for (int k = 0; k < parts.Length; k++)
         {
             var part = parts[k];
-            if (part.Mat is Mat.Panes or Mat.Net or Mat.Bars or Mat.Glow or Mat.Lettering or Mat.Stencil) continue;
+            if (!which(part.Mat) || part.IsRough) continue;
             for (int i = 0; i < part.Indices.Count; i += 3)
             {
-                if (part.Hidden[i / 3]) continue;
+                if (part.Hidden[i / 3] && part.Mat is not Mat.Glow) continue;
                 Vertex va = part.Vertices[part.Indices[i]], vb = part.Vertices[part.Indices[i + 1]], vc = part.Vertices[part.Indices[i + 2]];
                 a.Add(va.P); b.Add(vb.P); c.Add(vc.P); n.Add(Vector3.Normalize(Vector3.Cross(vb.P - va.P, vc.P - va.P)));
                 p.Add(k); x.Add(i);
             }
         }
-        rays = new Rays(a.ToArray(), b.ToArray(), c.ToArray());
-        partOf = p.ToArray(); indexOf = x.ToArray(); normals = n.ToArray();
-        Console.WriteLine($"{a.Count} triangles stop light");
+        if (a.Count == 0) { a.Add(new(0, -999, 0)); b.Add(new(1, -999, 0)); c.Add(new(0, -999, 1)); n.Add(Vector3.UnitY); p.Add(0); x.Add(0); }
+        return (new Rays(a.ToArray(), b.ToArray(), c.ToArray()), p.ToArray(), x.ToArray(), n.ToArray());
     }
 
     static float Halton(int i, int b) { float f = 1f, r = 0f; while (i > 0) { f /= b; r += f * (i % b); i /= b; } return r; }
+    static readonly float[] Halton2 = Enumerable.Range(1, 1024).Select(i => Halton(i, 2)).ToArray(), Halton3 = Enumerable.Range(1, 1024).Select(i => Halton(i, 3)).ToArray();
 
     static (Vector3 t, Vector3 b) Frame(Vector3 n)
     {
@@ -56,69 +102,114 @@ sealed class Baker
         return (new Vector3(1f + s * n.X * n.X * a, s * b, -s * n.X), new Vector3(b, s + n.Y * n.Y * a, -n.Y));
     }
 
-    /// <summary>Straight from the lamps, with soft shadows.</summary>
-    (Vector3 light, Vector3 toward) Direct(Vector3 p, Vector3 n, int seed)
+    public static float Luma(Vector3 c) => 0.2126f * c.X + 0.7152f * c.Y + 0.0722f * c.Z;
+
+    /// <summary>About how much a lamp gives here, without looking at what is in between.</summary>
+    static float Share(Lamp lamp, Vector3 p, Vector3 n)
     {
-        Span<float> share = stackalloc float[Lamps.Count];
-        float all = 0f;
-        for (int i = 0; i < Lamps.Count; i++)
+        var d = lamp.At - p;
+        float squared = d.LengthSquared(), distance = MathF.Sqrt(squared) + 1e-4f, r = lamp.Radius;
+        float facing = Vector3.Dot(d, n) / distance;
+        if (facing < -r / distance) return 0f;
+        float way = lamp.Shape switch
         {
-            var d = Lamps[i].Centre - p;
-            float r = Lamps[i].Radius, squared = d.LengthSquared(), distance = MathF.Sqrt(squared);
-            share[i] = 0f;
-            if (d.Y <= 0.02f) continue;     // they shine down
-            float facing = Vector3.Dot(d, n) / distance;
-            if (facing < -r / distance) continue;
-            share[i] = MathF.Max(facing, 0.12f * r / distance) * (d.Y / distance) / (squared + r * r);
-            all += share[i];
-        }
-        if (all <= 0f) return default;
-        float sum = 0f; var toward = Vector3.Zero;
+            Lamp.Form.Bulb => 1f,
+            Lamp.Form.Tube => 0.35f + 0.65f * MathF.Sqrt(MathF.Max(0f, 1f - MathF.Pow(Vector3.Dot(d, lamp.N) / distance, 2f))),
+            Lamp.Form.Spot => Cone(lamp, d / distance),
+            _ => MathF.Max(-Vector3.Dot(d, lamp.N) / distance, Vector3.Dot(d, lamp.N) < r * 0.98f ? 0.12f * r / distance : 0f),
+        };
+        if (way <= 0f) return 0f;
+        return MathF.Max(facing, 0.12f * r / distance) * way * lamp.Strength / (squared + r * r);
+    }
+
+    static float Cone(Lamp lamp, Vector3 d)
+    {
+        float k = Math.Clamp((-Vector3.Dot(d, lamp.N) - lamp.Outer) / MathF.Max(1e-4f, lamp.Inner - lamp.Outer), 0f, 1f);
+        return k * k * (3f - 2f * k);
+    }
+
+    /// <summary>Straight from the lamps, with soft shadows. The light, and where it comes from.</summary>
+    (Vector3 light, Vector3 toward) Direct(Lamp[] lamps, Vector3 p, Vector3 n, int seed, int count)
+    {
+        if (lamps.Length == 0) return default;
+        Span<float> share = lamps.Length <= 1024 ? stackalloc float[lamps.Length] : new float[lamps.Length];
+        float all = 0f;
+        for (int i = 0; i < lamps.Length; i++) all += share[i] = Share(lamps[i], p, n);
+        if (all <= 1e-6f) return default;
+        var sum = Vector3.Zero; var toward = Vector3.Zero;
         float turnA = Model.Random(seed, 1), turnB = Model.Random(seed, 2), turnC = Model.Random(seed, 3);
         // Each ray to a lamp picked by how much it gives.
-        int lamp = 0; float passed = share[0];
-        for (int s = 0; s < DirectRays; s++)
+        int at = 0; float passed = share[0];
+        for (int s = 0; s < count; s++)
         {
-            float pick = (s + turnC) / DirectRays * all;
-            while (passed < pick && lamp + 1 < Lamps.Count) passed += share[++lamp];
-            float r = MathF.Sqrt((Halton(s + 1, 2) + turnA) % 1f) * Lamps[lamp].Radius, angle = ((Halton(s + 1, 3) + turnB) % 1f) * MathF.Tau;
-            var at = Lamps[lamp].Centre + new Vector3(MathF.Cos(angle) * r, 0f, MathF.Sin(angle) * r);
-            var d = at - p;
+            float pick = (s + turnC) / count * all;
+            while (passed < pick && at + 1 < lamps.Length) passed += share[++at];
+            var lamp = lamps[at];
+            if (share[at] <= 0f) continue;
+            float u = (Halton2[s & 1023] + turnA) % 1f, v = (Halton3[s & 1023] + turnB) % 1f;
+            Vector3 to;
+            switch (lamp.Shape)
+            {
+                case Lamp.Form.Disc: { float r = MathF.Sqrt(u), a = v * MathF.Tau; to = lamp.At + lamp.U * (MathF.Cos(a) * r) + lamp.V * (MathF.Sin(a) * r); break; }
+                case Lamp.Form.Panel: to = lamp.At + lamp.U * (2f * u - 1f) + lamp.V * (2f * v - 1f); break;
+                case Lamp.Form.Tube: to = lamp.At + lamp.U * (2f * u - 1f); break;
+                default: { float z = 2f * u - 1f, a = v * MathF.Tau, r = MathF.Sqrt(1f - z * z) * lamp.Radius; to = lamp.At + new Vector3(MathF.Cos(a) * r, z * lamp.Radius, MathF.Sin(a) * r); break; }
+            }
+            var d = to - p;
             float squared = d.LengthSquared(), distance = MathF.Sqrt(squared);
-            float cos = Vector3.Dot(d, n) / distance, down = d.Y / distance;
-            if (cos <= 0f || down <= 0f || share[lamp] <= 0f) continue;
-            if (rays.Blocked(p, at)) continue;
-            float area = MathF.PI * Lamps[lamp].Radius * Lamps[lamp].Radius;
-            float value = LampRadiance * area * cos * down / (MathF.PI * squared) * (all / share[lamp]) / DirectRays;
-            sum += value; toward += d / distance * value;
+            if (distance < 1e-3f) continue;
+            float cos = Vector3.Dot(d, n) / distance;
+            if (cos <= 0f) continue;
+            float way = lamp.Shape switch
+            {
+                Lamp.Form.Bulb => 1f,
+                Lamp.Form.Tube => MathF.Sqrt(MathF.Max(0f, 1f - MathF.Pow(Vector3.Dot(d, lamp.N) / distance, 2f))),
+                Lamp.Form.Spot => Cone(lamp, d / distance),
+                _ => -Vector3.Dot(d, lamp.N) / distance,
+            };
+            if (way <= 0f || rays.Blocked(p, to)) continue;
+            // Very close to a lamp a single ray would count for too much
+            float value = lamp.Area * cos * way / (MathF.PI * MathF.Max(squared, 0.02f)) * (all / share[at]) / count;
+            var light = lamp.Color * value;
+            sum += light; toward += d / distance * Luma(light);
         }
-        return (LampColor * sum, toward);
+        return (sum, toward);
     }
 
     /// <summary>What the light is like where a ray ends.</summary>
     Vector3 Radiance(Vector3 p, Vector3 d, out bool behind)
     {
-        float distance = 400f;
+        float distance = Far;
         behind = false;
         int hit = rays.Hit(p, d, ref distance, out float u, out float v);
-        if (hit < 0) return Outside;
+        if (hit < 0) return Beyond(p, d);
         if (Vector3.Dot(normals[hit], d) > 0f) { behind = true; return default; }
+        return Surface(hit, p + d * distance, u, v);
+    }
+
+    Vector3 Surface(int hit, Vector3 at, float u, float v, bool seen = false)
+    {
         var part = parts[partOf[hit]];
         int i = indexOf[hit];
         int ia = part.Indices[i], ib = part.Indices[i + 1], ic = part.Indices[i + 2];
         Vertex a = part.Vertices[ia], b = part.Vertices[ib], c = part.Vertices[ic];
         float w = 1f - u - v;
         var tint = a.Tint * w + b.Tint * u + c.Tint * v;
-        var own = Albedo(part.Mat, p + d * distance, a.Uv * w + b.Uv * u + c.Uv * v);
-        int chart = model.ChartOf[part.Mat][ia];
-        var light = chart < 0 ? a.Light * w + b.Light * u + c.Light * v : At(model.Charts[chart], a.Uv1 * w + b.Uv1 * u + c.Uv1 * v);
-        return new Vector3(tint.X * own.X, tint.Y * own.Y, tint.Z * own.Z) * light;
-    }
-
-    static Vector3 At(Chart chart, Vector2 uv)
-    {
-        int x = Math.Clamp((int)(uv.X * chart.W), 0, chart.W - 1), y = Math.Clamp((int)(uv.Y * chart.H), 0, chart.H - 1);
-        return chart.Light[y * chart.W + x];
+        var own = Albedo(part.Mat, at, a.Uv * w + b.Uv * u + c.Uv * v);
+        var color = new Vector3(tint.X * own.X, tint.Y * own.Y, tint.Z * own.Z);
+        // A picture with a lamp behind it
+        if (part.Mat is Mat.Print or Mat.Small && tint.W < 0.02f) return color * 1.1f;
+        int chart = part.ChartOf[ia];
+        Vector3 light;
+        if (chart < 0) light = a.Light * w + b.Light * u + c.Light * v;
+        else
+        {
+            var map = model.Charts[chart];
+            var uv = a.Uv1 * w + b.Uv1 * u + c.Uv1 * v;
+            int k = Math.Clamp((int)(uv.Y * map.H), 0, map.H - 1) * map.W + Math.Clamp((int)(uv.X * map.W), 0, map.W - 1);
+            light = map.Light[k];
+        }
+        return color * light;
     }
 
     (Vector3 light, Vector3 toward, float behind) Gather(Vector3 p, Vector3 n, int seed, int count)
@@ -128,18 +219,36 @@ sealed class Baker
         float turnA = Model.Random(seed, 4), turnB = Model.Random(seed, 5);
         for (int s = 0; s < count; s++)
         {
-            float r2 = (Halton(s + 1, 2) + turnA) % 1f, r = MathF.Sqrt(r2), angle = ((Halton(s + 1, 3) + turnB) % 1f) * MathF.Tau;
+            float r2 = (Halton2[s & 1023] + turnA) % 1f, r = MathF.Sqrt(r2), angle = ((Halton3[s & 1023] + turnB) % 1f) * MathF.Tau;
             var d = t * (r * MathF.Cos(angle)) + b * (r * MathF.Sin(angle)) + n * MathF.Sqrt(MathF.Max(0f, 1f - r2));
             var light = Radiance(p, d, out bool back);
             if (back) behind++;
-            sum += light; toward += d * (0.2126f * light.X + 0.7152f * light.Y + 0.0722f * light.Z);
+            sum += light; toward += d * Luma(light);
         }
         return (sum * Generous / count, toward * Generous / count, behind / (float)count);
+    }
+
+    /// <summary>A long lamp is several: from close by, its middle says little about how much it gives.</summary>
+    static IEnumerable<Lamp> Pieces(Lamp lamp)
+    {
+        if (lamp.Shape is not (Lamp.Form.Panel or Lamp.Form.Tube)) { yield return lamp; yield break; }
+        float u = lamp.U.Length(), v = lamp.Shape == Lamp.Form.Panel ? lamp.V.Length() : 0f; bool alongU = u >= v; float length = 2f * MathF.Max(u, v), wide = 2f * MathF.Min(u, v);
+        int count = length > 0.9f && length > wide * 3f ? (int)MathF.Ceiling(length / MathF.Max(0.7f, wide * 1.5f)) : 1;
+        if (count == 1) { yield return lamp; yield break; }
+        var step = (alongU ? lamp.U : lamp.V) / count;
+        for (int i = 0; i < count; i++) yield return lamp.Piece(lamp.At + step * (2f * i + 1f - count), alongU ? step : lamp.U, alongU ? lamp.V : step, count);
+    }
+
+    void Sort()
+    {
+        Lamps = Lamps.SelectMany(Pieces).ToList();
+        house = Enum.GetValues<Zone>().Select(z => Lamps.Where(l => (l.Zones & Lamp.Bit(z)) != 0).ToArray()).ToArray();
     }
 
     public void Run()
     {
         var watch = Stopwatch.StartNew();
+        Sort();
         foreach (var chart in model.Charts)
         {
             chart.W = Math.Max(2, (int)MathF.Round(chart.LengthU * chart.Density));
@@ -147,45 +256,54 @@ sealed class Baker
             chart.Light = new Vector3[chart.W * chart.H];
             chart.Toward = new Vector3[chart.W * chart.H];
         }
-        // Everything light is worked out for: texels first, vertices after.
-        var texels = new List<(int chart, int index)>();
-        for (int c = 0; c < model.Charts.Count; c++) for (int i = 0; i < model.Charts[c].Light.Length; i++) texels.Add((c, i));
+        // Everything light is worked out for: texels first, corners after.
+        int texels = model.Charts.Sum(c => c.Light.Length);
+        var chartOf = new int[texels]; var texelOf = new int[texels];
+        for (int c = 0, i = 0; c < model.Charts.Count; c++) for (int k = 0; k < model.Charts[c].Light.Length; k++, i++) { chartOf[i] = c; texelOf[i] = k; }
         var spots = new List<(int part, int index)>();
         for (int k = 0; k < parts.Length; k++)
         {
             var part = parts[k];
-            if (part.Mat is Mat.Proxy or Mat.Glow) continue;
-            var charts = model.ChartOf[part.Mat];
-            for (int i = 0; i < part.Vertices.Count; i++) if (charts[i] < 0) spots.Add((k, i));
+            if (part.Mat is Mat.Glow or Mat.Halo or Mat.Sky or Mat.Flake or Mat.Hill or Mat.Proxy || part.Full != null) continue;
+            for (int i = 0; i < part.Vertices.Count; i++) if (part.ChartOf[i] < 0) spots.Add((k, i));
         }
-        int count = texels.Count + spots.Count;
-        var where = new Vector3[count]; var facing = new Vector3[count];
-        for (int i = 0; i < texels.Count; i++)
+        int count = texels + spots.Count;
+        var where = new Vector3[count]; var facing = new Vector3[count]; var zone = new Zone[count];
+        for (int i = 0; i < texels; i++)
         {
-            var chart = model.Charts[texels[i].chart];
-            where[i] = chart.Point((texels[i].index % chart.W + 0.5f) / chart.W, (texels[i].index / chart.W + 0.5f) / chart.H); facing[i] = chart.N;
+            var chart = model.Charts[chartOf[i]];
+            (where[i], facing[i]) = chart.Point((texelOf[i] % chart.W + 0.5f) / chart.W, (texelOf[i] / chart.W + 0.5f) / chart.H); zone[i] = chart.Zone;
         }
-        for (int i = 0; i < spots.Count; i++) { var v = parts[spots[i].part].Vertices[spots[i].index]; where[texels.Count + i] = v.Probe; facing[texels.Count + i] = v.N; }
+        for (int i = 0; i < spots.Count; i++) { var part = parts[spots[i].part]; var v = part.Vertices[spots[i].index]; where[texels + i] = v.Probe; facing[texels + i] = v.N; zone[texels + i] = part.Zone; }
 
+        int moved = 0, buried = 0;
+        Parallel.For(0, (spots.Count + 255) / 256, options, b =>
+        {
+            for (int i = b * 256; i < Math.Min(spots.Count, (b + 1) * 256); i++)
+            {
+                if (!Inside(where[texels + i], facing[texels + i], i)) continue;
+                if (Free(parts[spots[i].part].Vertices[spots[i].index], i) is { } free) { where[texels + i] = free; Interlocked.Increment(ref moved); } else Interlocked.Increment(ref buried);
+            }
+        });
+        Console.WriteLine($"{moved} corners measured elsewhere, since something stood right in front of them; {buried} are inside of something");
         var direct = new Vector3[count]; var directToward = new Vector3[count];
         var bounced = new Vector3[count]; var bouncedToward = new Vector3[count]; var inside = new float[count];
-        long done = 0;
         void Each(Action<int> act)
         {
             const int block = 256;
             Parallel.For(0, (count + block - 1) / block, options, b => { for (int i = b * block; i < Math.Min(count, (b + 1) * block); i++) act(i); });
         }
-        Each(i => (direct[i], directToward[i]) = Direct(where[i], facing[i], i));
-        done += (long)count * DirectRays;
-        Console.WriteLine($"{texels.Count} texels and {spots.Count} corners; from the lamps after {watch.Elapsed.TotalSeconds:0.0} s");
+        // Outside, few of the lamps are seen through the windows
+        Each(i => (direct[i], directToward[i]) = Direct(house[(int)zone[i]], where[i], facing[i], i, zone[i] == Zone.Outside ? DirectRays * 3 : DirectRays));
+        Console.WriteLine($"{texels} texels and {spots.Count} corners, {Lamps.Count} lamps; from the lamps after {watch.Elapsed.TotalSeconds:0.0} s");
 
         void Store()
         {
-            for (int i = 0; i < texels.Count; i++) { var chart = model.Charts[texels[i].chart]; chart.Light[texels[i].index] = direct[i] + bounced[i]; chart.Toward[texels[i].index] = directToward[i] + bouncedToward[i]; }
+            Parallel.For(0, texels, options, i => { var chart = model.Charts[chartOf[i]]; int k = texelOf[i]; chart.Light[k] = direct[i] + bounced[i]; chart.Toward[k] = directToward[i] + bouncedToward[i]; });
             for (int i = 0; i < spots.Count; i++)
             {
                 var vertices = parts[spots[i].part].Vertices;
-                var v = vertices[spots[i].index]; v.Light = direct[texels.Count + i] + bounced[texels.Count + i]; vertices[spots[i].index] = v;
+                var v = vertices[spots[i].index]; v.Light = direct[texels + i] + bounced[texels + i]; vertices[spots[i].index] = v;
             }
         }
         Store();
@@ -193,46 +311,78 @@ sealed class Baker
         {
             int n = pass == Bounces ? BounceRays : BounceRays / 2;
             Each(i => (bounced[i], bouncedToward[i], inside[i]) = Gather(where[i], facing[i], i, n));
-            done += (long)count * n;
-            Mend(texels, inside, direct, directToward, bounced, bouncedToward);
+            Mend(inside, direct, directToward, bounced, bouncedToward);
             Store();
-            Console.WriteLine($"bounce {pass} after {watch.Elapsed.TotalSeconds:0.0} s");
         }
-        Console.WriteLine($"{done / 1e6:0} million rays, {done / 1e6 / watch.Elapsed.TotalSeconds:0} million a second");
+        foreach (var part in parts) if (part.Full != null) Afar.Light(part);
+        Console.WriteLine($"all light after {watch.Elapsed.TotalSeconds:0.0} s");
     }
 
-    /// <summary>Texels that lie inside something get the light of those beside them, and the bounced light is smoothed.</summary>
-    void Mend(List<(int chart, int index)> texels, float[] inside, Vector3[] direct, Vector3[] directToward, Vector3[] bounced, Vector3[] bouncedToward)
+    /// <summary>For looking into it: where the light of the corners around a place is measured.</summary>
+    public void Places(Vector3 at, float near)
     {
-        int first = 0;
-        foreach (var chart in model.Charts)
+        Sort(); foreach (var part in parts) if (!part.IsRough && part.Mat is not (Mat.Glow or Mat.Halo or Mat.Proxy)) for (int i = 0; i < part.Vertices.Count; i++)
         {
-            int w = chart.W, h = chart.H, from = first;
-            first += w * h;
+            var v = part.Vertices[i]; if (part.ChartOf[i] >= 0 || (v.P - at).Length() > near) continue; bool taken = Inside(v.Probe, v.N, i); var free = taken ? Free(v, i) : null; var p = free ?? v.Probe;
+            Console.WriteLine($"{part.Own ?? "-"}-{part.Mat} at {v.P.X:0.000},{v.P.Y:0.000},{v.P.Z:0.000} facing {v.N.X:0.0},{v.N.Y:0.0},{v.N.Z:0.0}: measured at {v.Probe.X:0.000},{v.Probe.Y:0.000},{v.Probe.Z:0.000}{(taken ? free is { } f ? $", taken, so at {f.X:0.000},{f.Y:0.000},{f.Z:0.000}" : ", buried" : "")}; straight from the lamps {Luma(Direct(house[(int)part.Zone], v.Probe, v.N, 7, 256).light):0.000}{(free is null ? "" : $", there {Luma(Direct(house[(int)part.Zone], p, v.N, 7, 256).light):0.000}")}");
+        }
+    }
+
+    /// <summary>If a point lies inside of something: then what it sees are the backs of surfaces.</summary>
+    bool Inside(Vector3 p, Vector3 n, int seed)
+    {
+        const int looks = 14; var (t, b) = Frame(n); int backs = 0; float turn = (seed & 1023) * 0.61803398875f % 1f;
+        for (int i = 0; i < looks; i++)
+        {
+            float u = (i + 0.5f) / looks, a = MathF.Tau * (Halton2[i] + turn), r = MathF.Sqrt(u), distance = Far; var d = t * (MathF.Cos(a) * r) + b * (MathF.Sin(a) * r) + n * MathF.Sqrt(1f - u);
+            int hit = rays.Hit(p, d, ref distance, out _, out _); if (hit >= 0 && Vector3.Dot(normals[hit], d) > 0f && ++backs > looks * 0.3f) return true; if (backs + looks - 1 - i <= looks * 0.3f) return false;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Where else to measure the light of a corner if its own place (Model.Add: a little towards the middle of its face, a little off it) is taken:
+    /// a thin rod in front of it, or it is stuck into the floor. Nearer to the face or further from it, and step by step towards the middle.
+    /// </summary>
+    Vector3? Free(Vertex v, int seed)
+    {
+        const float off = 0.012f, way = 0.06f; var middle = (v.Probe - v.N * off - v.P) / way;
+        foreach (var (k, o) in Elsewhere) { var p = v.P + middle * k + v.N * o; if (!Inside(p, v.N, seed)) return p; }
+        return null;
+    }
+    static readonly (float, float)[] Elsewhere = [(0.06f, 0.004f), (0.12f, 0.012f), (0.12f, 0.004f), (0.06f, 0.024f), (0.22f, 0.012f), (0.22f, 0.004f), (0.22f, 0.024f), (0.4f, 0.012f), (0.4f, 0.004f), (0.65f, 0.012f), (0.65f, 0.004f), (0.95f, 0.012f), (0.95f, 0.004f)];
+
+    /// <summary>Texels that lie inside something get the light of those beside them, and the bounced light is smoothed.</summary>
+    void Mend(float[] inside, Vector3[] direct, Vector3[] directToward, Vector3[] bounced, Vector3[] bouncedToward)
+    {
+        var starts = new int[model.Charts.Count];
+        for (int c = 1; c < starts.Length; c++) starts[c] = starts[c - 1] + model.Charts[c - 1].W * model.Charts[c - 1].H;
+        Parallel.For(0, starts.Length, options, number =>
+        {
+            var chart = model.Charts[number];
+            int w = chart.W, h = chart.H, from = starts[number];
             var good = new bool[w * h];
             for (int i = 0; i < w * h; i++) good[i] = inside[from + i] < 0.3f;
             // Smoothing: only between texels that lie open.
             var smooth = new Vector3[w * h]; var smoothToward = new Vector3[w * h];
-            Parallel.For(0, h, options, y =>
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
             {
-                for (int x = 0; x < w; x++)
+                int i = y * w + x;
+                if (!good[i]) continue;
+                var sum = Vector3.Zero; var toward = Vector3.Zero; float weight = 0f;
+                for (int dy = -2; dy <= 2; dy++)
+                for (int dx = -2; dx <= 2; dx++)
                 {
-                    int i = y * w + x;
-                    if (!good[i]) continue;
-                    var sum = Vector3.Zero; var toward = Vector3.Zero; float weight = 0f;
-                    for (int dy = -2; dy <= 2; dy++)
-                    for (int dx = -2; dx <= 2; dx++)
-                    {
-                        int xx = x + dx, yy = y + dy;
-                        if (xx < 0 || yy < 0 || xx >= w || yy >= h || !good[yy * w + xx]) continue;
-                        float k = MathF.Exp(-(dx * dx + dy * dy) / 2.6f);
-                        sum += bounced[from + yy * w + xx] * k; toward += bouncedToward[from + yy * w + xx] * k; weight += k;
-                    }
-                    smooth[i] = sum / weight; smoothToward[i] = toward / weight;
+                    int xx = x + dx, yy = y + dy;
+                    if (xx < 0 || yy < 0 || xx >= w || yy >= h || !good[yy * w + xx]) continue;
+                    float k = Weights[(dy + 2) * 5 + dx + 2]; int at = from + yy * w + xx;
+                    sum += bounced[at] * k; toward += bouncedToward[at] * k; weight += k;
                 }
-            });
+                smooth[i] = sum / weight; smoothToward[i] = toward / weight;
+            }
             for (int i = 0; i < w * h; i++) if (good[i]) { bounced[from + i] = smooth[i]; bouncedToward[from + i] = smoothToward[i]; }
-            for (int round = 0; round < 64; round++)
+            for (int round = 0; round < 48; round++)
             {
                 var fill = new List<int>();
                 for (int y = 0; y < h; y++)
@@ -248,32 +398,51 @@ sealed class Baker
                     }
                     Take(x - 1, y); Take(x + 1, y); Take(x, y - 1); Take(x, y + 1);
                     if (n == 0) continue;
-                    direct[from + i] = a / n; directToward[from + i] = b / n; bounced[from + i] = c / n; bouncedToward[from + i] = d / n;
+                    int to = from + i;
+                    direct[to] = a / n; directToward[to] = b / n; bounced[to] = c / n; bouncedToward[to] = d / n;
                     fill.Add(i);
                 }
                 if (fill.Count == 0) break;
                 foreach (int i in fill) good[i] = true;
             }
-        }
+        });
     }
 
-    /// <summary>The light on something small.</summary>
-    public Vector3 Lit(Vector3 p, Vector3 n) => Direct(p, n, 7).light + Gather(p, n, 7, 256).light;
+    static readonly float[] Weights = Enumerable.Range(0, 25).Select(i => MathF.Exp(-((i % 5 - 2) * (i % 5 - 2) + (i / 5 - 2) * (i / 5 - 2)) / 2.6f)).ToArray();
 
-    /// <summary>A picture of the hall as it will look, roughly: for checking, and for what the floor mirrors.</summary>
-    public Vector3 Look(Vector3 from, Vector3 direction)
+    /// <summary>A picture of the place as it will look, roughly: for checking, and for what shiny things mirror. "lamps": with the lamps themselves in it.</summary>
+    public Vector3 Look(Vector3 from, Vector3 direction, bool lamps = true)
     {
-        float distance = 400f;
-        int hit = rays.Hit(from, direction, ref distance, out float u, out float v);
-        // The lamps themselves
-        foreach (var lamp in Lamps)
+        float near = Far, far = Far;
+        int shine = shines.Hit(from, direction, ref near, out float su, out float sv);
+        int hit = rays.Hit(from, direction, ref far, out float u, out float v, false, true);
+        if (shine >= 0 && near < far + 0.002f)
         {
-            if (direction.Y <= 0f) break;
-            float t = (lamp.Centre.Y - from.Y) / direction.Y;
-            if (t <= 0f || (hit >= 0 && t > distance)) continue;
-            var at = from + direction * t - lamp.Centre;
-            if (at.X * at.X + at.Z * at.Z < lamp.Radius * lamp.Radius) return LampColor;
+            var part = parts[shinePart[shine]]; int i = shineIndex[shine];
+            Vertex a = part.Vertices[part.Indices[i]], b = part.Vertices[part.Indices[i + 1]], c = part.Vertices[part.Indices[i + 2]];
+            float w = 1f - su - sv; var tint = a.Tint * w + b.Tint * su + c.Tint * sv; var uv = a.Uv * w + b.Uv * su + c.Uv * sv;
+            return new Vector3(tint.X, tint.Y, tint.Z) * (lamps || uv.X < 0.9f ? MathF.Max(0.02f, uv.Y) : 0.6f);
         }
-        return hit < 0 ? Outside : Radiance(from, direction, out _);
+        if (hit < 0) return from.X > 400f ? new Vector3(0.55f) : Evening.Air(direction);
+        return Surface(hit, from + direction * far, u, v, true);
     }
+
+    /// <summary>For finding out where a light or a shadow comes from: what is hit from an eye, which lamps reach that place, and what is in the way of the others.</summary>
+    public void Ask(Vector3 eye, Vector3 direction, Zone zone)
+    {
+        if (house == null) Sort();
+        float far = Far; int hit = rays.Hit(eye, direction, ref far, out _, out _);
+        if (hit < 0) { Console.WriteLine("nothing there"); return; }
+        var p = eye + direction * far; var n = normals[hit]; if (Vector3.Dot(n, direction) > 0f) n = -n; p += n * 0.004f;
+        Console.WriteLine($"{parts[partOf[hit]].Name} at {p.X:0.00},{p.Y:0.00},{p.Z:0.00} facing {n.X:0.0},{n.Y:0.0},{n.Z:0.0}, chart {parts[partOf[hit]].ChartOf[parts[partOf[hit]].Indices[indexOf[hit]]]}");
+        foreach (var (lamp, share) in house[(int)zone].Select(l => (l, Share(l, p, n))).OrderByDescending(x => x.Item2).Take(16))
+        {
+            float distance = Vector3.Distance(p, lamp.At); float to = distance - 0.02f; int block = rays.Hit(p, Vector3.Normalize(lamp.At - p), ref to, out _, out _);
+            int open = 0; for (int s = 0; s < 64; s++) { float a = Halton2[s] * MathF.Tau, r = MathF.Sqrt(Halton3[s]); var q = lamp.Shape is Lamp.Form.Bulb or Lamp.Form.Spot ? lamp.At + new Vector3(MathF.Cos(a), 0f, MathF.Sin(a)) * (r * lamp.Radius) : lamp.At + lamp.U * (r * MathF.Cos(a)) + lamp.V * (r * MathF.Sin(a)); if (!rays.Blocked(p, q)) open++; }
+            Console.WriteLine($"  {share:0.0000} {lamp.Shape} at {lamp.At.X:0.0},{lamp.At.Y:0.0},{lamp.At.Z:0.0} r {lamp.Radius:0.00}, {distance:0.0} m, open {open}/64{(block >= 0 && to < distance - 0.05f ? ", first in the way: " + parts[partOf[block]].Name + $" {to:0.00} m off" : "")}");
+        }
+    }
+
+    /// <summary>The light on something small, from the house lights.</summary>
+    public Vector3 Lit(Vector3 p, Vector3 n, Zone zone) => Direct(house[(int)zone], p, n, 7, 256).light + Gather(p, n, 7, 256).light;
 }

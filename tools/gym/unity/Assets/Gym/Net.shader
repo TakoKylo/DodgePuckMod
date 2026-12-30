@@ -20,9 +20,8 @@ Shader "Dodgeball/Net"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment Frag
+            #define OWN float4 _Opening, _Ropes; float _Cord, _Knots;
             #include "Gym.hlsl"
-            float4 _Opening, _Ropes;
-            float _Cord, _Knots;
 
             /// How much of a pixel cords of this thickness cover, every "opening" metres. Many to a pixel: their share.
             float Cover(float at, float pixel, float opening)
