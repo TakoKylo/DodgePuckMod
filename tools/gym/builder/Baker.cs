@@ -54,6 +54,9 @@ sealed class Baker
     public int DirectRays = 96, BounceRays = 144, Bounces = 3;
     public Func<Mat, Vector3, Vector2, Vector4> Albedo;     // material, place, texture coordinate: colour to multiply the tint by
 
+    /// <summary>If only some things need the light of their corners: the others are taken to be about as bright as most of the hall.</summary>
+    public Func<Part, bool> Only;
+
     readonly Model model;
     readonly Part[] parts;
     readonly int[] partOf, indexOf;     // of each triangle
@@ -265,6 +268,7 @@ sealed class Baker
         {
             var part = parts[k];
             if (part.Mat is Mat.Glow or Mat.Halo or Mat.Sky or Mat.Flake or Mat.Hill or Mat.Proxy || part.Full != null) continue;
+            if (Only != null && !Only(part)) { for (int i = 0; i < part.Vertices.Count; i++) if (part.ChartOf[i] < 0) { var v = part.Vertices[i]; v.Light = new(0.52f, 0.46f, 0.4f); part.Vertices[i] = v; } continue; }
             for (int i = 0; i < part.Vertices.Count; i++) if (part.ChartOf[i] < 0) spots.Add((k, i));
         }
         int count = texels + spots.Count;

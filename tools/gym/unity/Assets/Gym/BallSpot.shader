@@ -1,6 +1,11 @@
 Shader "Dodgeball/BallSpot"
 {
     // The dark spot under a ball. Drawn with a flat disc, on the floor below its transform.
+    Properties
+    {
+        // Less than all of it where the ball gives back some of its own colour: a dodgeball a little red
+        _Tone ("What it takes of the light", Vector) = (0.76, 0.95, 0.96, 0)
+    }
     SubShader
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Transparent" "Queue" = "Transparent-200" }

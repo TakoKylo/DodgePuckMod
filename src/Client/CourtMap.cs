@@ -10,6 +10,7 @@ namespace Dodgeball
     /// instead of the hockey rink, with the ground that is out in the colour of each half, like the floor
     /// of the gym. In sudden death that grows, and the line it stops at next stands out.
     /// The players, the sticks and the balls on it are still the game's, and so are its settings.
+    /// For volleyball it is zoomed in on that court (<see cref="VolleyMap"/>).
     /// </summary>
     internal static class CourtMap
     {
@@ -36,13 +37,18 @@ namespace Dodgeball
         private static Vector3 corner;
         private static Bounds bounds;
         private static bool closing, blue;
+        private static Game game;
+
+        // What the game shows on it, while that is zoomed in on less.
+        private static Bounds rink, zoom;
+        private static bool zoomed;
 
         /// <summary>Where it is on the screen, when it is.</summary>
         public static Rect? OnScreen => host != null && map && map.IsVisible && host.worldBound.width > 0f ? host.worldBound : (Rect?)null;
 
         public static void Tick()
         {
-            if (!Wire.State.Active)
+            if (!Playing.Either)
             {
                 Restore();
                 return;
@@ -57,20 +63,21 @@ namespace Dodgeball
             // The game rebuilds its interface now and then.
             var now = Minimap(map);
             if (now == null) return;
-            if (now != host)
+            if (now != host || Playing.Now != game)
             {
                 Restore();
                 Build(now);
             }
+            Zoom();
             if (!map.IsVisible) return;
 
-            var game = GlobalStateManager.GameState;
-            bool closes = game.Phase == GamePhase.Play && game.IsOvertime;
+            var state = GlobalStateManager.GameState;
+            bool closes = Playing.Dodgeball && state.Phase == GamePhase.Play && state.IsOvertime;
             bool isBlue = PlayerRegistry.LocalPlayer && PlayerRegistry.LocalPlayer.Team == PlayerTeam.Blue;
             var next = CourtView.AreaNow;
             bool moved = Mathf.Abs(next.Side - area.Side) > 0.1f || Mathf.Abs(next.Back - area.Back) > 0.1f || next.IsCircle != area.IsCircle;
             // Competitive Adjustments can resize the arena, and what the map shows of it.
-            var end = Arena.OnFloor(Court.HalfWidth, Court.HalfLength);
+            var end = Playing.Volleyball ? VolleyMap.Corner : Arena.OnFloor(Court.HalfWidth, Court.HalfLength);
             if (moved || end != corner || map.Bounds != bounds || closes != closing || isBlue != blue)
             {
                 area = next;
@@ -87,6 +94,7 @@ namespace Dodgeball
         /// <summary>Gives the rink back.</summary>
         public static void Restore()
         {
+            Unzoom();
             if (host == null) return;
             foreach (var layer in new[] { floor, lines, gone, edge }) layer.RemoveFromHierarchy();
             foreach (var part in replaced)
@@ -95,9 +103,26 @@ namespace Dodgeball
             host = null;
         }
 
+        private static void Zoom()
+        {
+            if (!Playing.Volleyball) return;
+            // Competitive Adjustments sets it as well, when it resizes the arena.
+            if (!zoomed || map.Bounds != zoom) rink = map.Bounds;
+            zoom = VolleyMap.Around(rink);
+            zoomed = true;
+            if (map.Bounds != zoom) map.Bounds = zoom;
+        }
+
+        private static void Unzoom()
+        {
+            if (zoomed && map && map.Bounds == zoom) map.Bounds = rink;
+            zoomed = false;
+        }
+
         private static void Build(VisualElement minimap)
         {
             host = minimap;
+            game = Playing.Now;
             replaced = new[] { Background(map), Foreground(map) };
             foreach (var part in replaced)
                 if (part != null) part.style.display = DisplayStyle.None;
@@ -143,7 +168,7 @@ namespace Dodgeball
         // ---- drawing ----
 
         /// <summary>The way the game places players on it: your own half is at the bottom.</summary>
-        private static Vector2 On(Rect rect, Vector3 at)
+        public static Vector2 On(Rect rect, Vector3 at)
         {
             var bounds = map.Bounds;
             float turn = blue ? 1f : -1f;
@@ -162,12 +187,17 @@ namespace Dodgeball
         {
             if (!CanDraw(context, out var rect)) return;
             var painter = context.painter2D;
+            if (Playing.Volleyball)
+            {
+                VolleyMap.DrawFloor(painter, rect);
+                return;
+            }
             Trace(painter, rect, true, Box(-Court.HalfWidth, -Court.HalfLength, Court.HalfWidth, Court.HalfLength));
             painter.fillColor = Wood;
             painter.Fill();
         }
 
-        private struct Line
+        public struct Line
         {
             public Color Color;
             public float Width;
@@ -178,6 +208,11 @@ namespace Dodgeball
         private static void DrawLines(MeshGenerationContext context)
         {
             if (!CanDraw(context, out var rect)) return;
+            if (Playing.Volleyball)
+            {
+                Draw(context.painter2D, rect, VolleyMap.Lines());
+                return;
+            }
             var court = Wire.State.Court;
             // Where the closing court goes to next stands out.
             bool toDotted = closing && area.Back > court.DottedLine + 0.05f, toCircle = closing && !toDotted && !area.IsCircle;
@@ -203,7 +238,11 @@ namespace Dodgeball
             for (int i = 0; i < steps; i++) circle[i] = Court.CircleRadius * new Vector2(Mathf.Cos(2f * Mathf.PI * i / steps), Mathf.Sin(2f * Mathf.PI * i / steps));
             all.Add(new Line { Color = toCircle ? Closing : Violet, Width = 2f, Closed = true, Points = circle });
 
-            var painter = context.painter2D;
+            Draw(context.painter2D, rect, all);
+        }
+
+        private static void Draw(Painter2D painter, Rect rect, List<Line> all)
+        {
             painter.lineJoin = LineJoin.Round;
             foreach (bool under in new[] { true, false })
                 foreach (var line in all)
@@ -218,7 +257,7 @@ namespace Dodgeball
         /// <summary>Everything from the lines to the walls, which is out: always behind the back lines, and what sudden death has taken.</summary>
         private static void DrawGone(MeshGenerationContext context)
         {
-            if (!CanDraw(context, out var rect)) return;
+            if (Playing.Volleyball || !CanDraw(context, out var rect)) return;
             var now = area.Outline();
             var walls = new Area { Side = Court.HalfWidth, Back = Court.HalfLength }.Outline();
             var mesh = context.Allocate((now.Count - 1) * 4, (now.Count - 1) * 6);
@@ -247,7 +286,7 @@ namespace Dodgeball
             context.painter2D.Stroke();
         }
 
-        private static void Trace(Painter2D painter, Rect rect, bool close, params Vector2[] points)
+        public static void Trace(Painter2D painter, Rect rect, bool close, params Vector2[] points)
         {
             painter.BeginPath();
             var last = On(rect, points[0]);
@@ -262,8 +301,8 @@ namespace Dodgeball
             if (close) painter.ClosePath();
         }
 
-        private static Vector2[] Across(float z, float from, float to) => new[] { new Vector2(from, z), new Vector2(to, z) };
-        private static Vector2[] Box(float x0, float z0, float x1, float z1) => new[] { new Vector2(x0, z0), new Vector2(x1, z0), new Vector2(x1, z1), new Vector2(x0, z1) };
+        public static Vector2[] Across(float z, float from, float to) => new[] { new Vector2(from, z), new Vector2(to, z) };
+        public static Vector2[] Box(float x0, float z0, float x1, float z1) => new[] { new Vector2(x0, z0), new Vector2(x1, z0), new Vector2(x1, z1), new Vector2(x0, z1) };
 
         // ---- the balls ----
 
@@ -275,12 +314,12 @@ namespace Dodgeball
         {
             private static bool Prefix(MeshGenerationContext context)
             {
-                if (!Wire.State.Active) return true;
+                if (!Playing.Either) return true;
                 var rect = context.visualElement.contentRect;
                 float radius = Mathf.Min(rect.width, rect.height) / 2f;
                 if (!(radius > 0f)) return false;
                 UIUtils.FillCircle(context.painter2D, rect.center, radius + 1f, Color.white);
-                UIUtils.FillCircle(context.painter2D, rect.center, radius - 0.5f, Look.Rubber);
+                UIUtils.FillCircle(context.painter2D, rect.center, radius - 0.5f, Playing.BallColor);
                 return false;
             }
         }

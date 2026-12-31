@@ -311,7 +311,14 @@ static partial class Ball
         });
         Console.WriteLine($"colour done, average {ToRgb(skin)}");
 
-        // All sizes of both, largest first, face by face
+        Files(slopes, square, skin, to);
+        Writing().Save(Path.Combine(to, "ink.png"), true);
+        Look(skin, slopes, Path.Combine(to, "look.png"));
+    }
+
+    /// <summary>All sizes of both maps, largest first, face by face.</summary>
+    static void Files(Vector4[] slopes, Vector4[] square, Vector4[] skin, string to)
+    {
         using (var file = File.Create(Path.Combine(to, "relief.bin")))
             for (var (level, n) = (slopes, Fine); ; level = Halve(level, n), n /= 2)
             {
@@ -333,8 +340,6 @@ static partial class Ball
                 if (n == 1) break;
             }
         }
-        Writing().Save(Path.Combine(to, "ink.png"), true);
-        Look(skin, slopes, Path.Combine(to, "look.png"));
     }
 
     static string ToRgb(Vector4[] p) { double r = 0, g = 0, b = 0, a = 0; foreach (var v in p) { r += v.X; g += v.Y; b += v.Z; a += v.W; } double n = p.Length; return $"{Img.ToSrgb((float)(r / n)) * 255:0} {Img.ToSrgb((float)(g / n)) * 255:0} {Img.ToSrgb((float)(b / n)) * 255:0}, smooth {a / n:0.00}"; }

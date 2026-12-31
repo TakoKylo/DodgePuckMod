@@ -19,9 +19,12 @@ static partial class Ball
 
     struct Skin { public Vector3 Color; public float Smooth, Height, Open; }
 
+    /// <summary>What is printed on them.</summary>
+    static Dictionary<string, float[]> Printed() => new Dictionary<string, float[]> { ["basket"] = Draw(c => { Atlas.Text(c, "MITTEN", "Collegiate", new SKRect(-420, -190, 420, 60), SKColors.White, 0f); Atlas.Text(c, "INDOOR · SIZE 7", "BarlowBold", new SKRect(-330, 90, 330, 190), SKColors.White, 0f); }), ["volley"] = Draw(c => { Atlas.Text(c, "DIPPER", "Righteous", new SKRect(-420, -150, 420, 90), SKColors.White, 0f); Atlas.Text(c, "SOFT TOUCH", "BarlowBold", new SKRect(-300, 110, 300, 190), SKColors.White, 0f); }), ["kilos"] = Draw(c => { Atlas.Text(c, "3 KG", "Slab", new SKRect(-330, -170, 330, 170), SKColors.White, 0f); using var ring = Atlas.Line(SKColors.White, 16f); c.DrawCircle(0f, 0f, 430f, ring); }), ["foot"] = Draw(c => { Atlas.Text(c, "QUACK UTD", "Bebas", new SKRect(-400, -110, 400, 110), SKColors.White, 0f); }) };
+
     public static void Skins(string sources, string to)
     {
-        var maps = Read(sources); var words = new Dictionary<string, float[]> { ["basket"] = Draw(c => { Atlas.Text(c, "MITTEN", "Collegiate", new SKRect(-420, -190, 420, 60), SKColors.White, 0f); Atlas.Text(c, "INDOOR · SIZE 7", "BarlowBold", new SKRect(-330, 90, 330, 190), SKColors.White, 0f); }), ["volley"] = Draw(c => { Atlas.Text(c, "DIPPER", "Righteous", new SKRect(-420, -150, 420, 90), SKColors.White, 0f); Atlas.Text(c, "SOFT TOUCH", "BarlowBold", new SKRect(-300, 110, 300, 190), SKColors.White, 0f); }), ["kilos"] = Draw(c => { Atlas.Text(c, "3 KG", "Slab", new SKRect(-330, -170, 330, 170), SKColors.White, 0f); using var ring = Atlas.Line(SKColors.White, 16f); c.DrawCircle(0f, 0f, 430f, ring); }), ["foot"] = Draw(c => { Atlas.Text(c, "QUACK UTD", "Bebas", new SKRect(-400, -110, 400, 110), SKColors.White, 0f); }) };
+        var maps = Read(sources); var words = Printed();
         var skin = new Img(Wide * TileW, High * TileH); var relief = new Img(skin.W, skin.H);
         Parallel.For(0, skin.H, y =>
         {

@@ -1,12 +1,17 @@
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 namespace Dodgeball
 {
-    /// <summary>Makes a puck look and sound like a dodgeball. It has a trail for as long as it can put someone out.</summary>
+    /// <summary>
+    /// Makes a puck look and sound like a ball. A dodgeball has a trail for as long as it can put someone out, and a
+    /// volleyball when it is fast. That one also shows where it will come down.
+    /// </summary>
     internal sealed class BallView : MonoBehaviour
     {
         private const string PuckMesh = "puck", OtherBall = "BallMesh";
+        private const float FastFrom = 13f;     // m/s
 
         private Puck puck;
         private Renderer original;
@@ -14,6 +19,7 @@ namespace Dodgeball
         private Renderer[] parts;
         private TrailRenderer trail;     // on its own object, as it would be outlined with the ball
         private Knocks knocks;
+        private Landing landing;
 
         public static void Dress(Puck puck)
         {
@@ -23,7 +29,14 @@ namespace Dodgeball
         public static void UndressAll()
         {
             foreach (var puck in PuckRegistry.GetPucks())
-                if (puck && puck.TryGetComponent<BallView>(out var view)) Destroy(view);
+                if (puck && puck.TryGetComponent<BallView>(out var view)) DestroyImmediate(view);     // it can get another one at once
+        }
+
+        /// <summary>The skin of this game's balls has only come in now.</summary>
+        public static void Repaint()
+        {
+            foreach (var puck in PuckRegistry.GetPucks())
+                if (puck && puck.TryGetComponent<BallView>(out var view)) Ball.Paint(view.ball, puck.NetworkObjectId);
         }
 
         private void Awake()
@@ -32,7 +45,7 @@ namespace Dodgeball
             var mine = transform.Find(PuckMesh);
             if (mine) mine.TryGetComponent(out original);
 
-            float radius = Wire.State.Court.BallRadius;
+            float radius = Playing.BallRadius;
             // The puck's own layer, which is what the outline and silhouette options look for.
             ball = Ball.Make(transform, radius, original ? original.gameObject.layer : gameObject.layer, puck.NetworkObjectId);
             parts = ball.GetComponentsInChildren<Renderer>();
@@ -51,12 +64,44 @@ namespace Dodgeball
             trail.emitting = false;
 
             knocks = Knocks.Of(puck);
+            if (Playing.Volleyball) landing = new Landing(puck);
         }
 
         private void Update()
         {
-            trail.emitting = Wire.IsLive(puck);
+            trail.emitting = Playing.Volleyball ? SpeedOf(puck).magnitude > FastFrom : Wire.IsLive(puck);
             knocks?.Tick();
+            landing?.Tick();
+        }
+
+        /// <summary>
+        /// Where the ball is and how it moves, by the last the server said. Whoever hosts the game has the ball itself.
+        /// On the screen it is a little further on, and the speed the game gives for that is no use: it goes down to a
+        /// third the further the game has to guess.
+        /// </summary>
+        public static Vector3 SpeedOf(Puck puck, out Vector3 at)
+        {
+            at = puck.transform.position;
+            if (puck.IsServer) return puck.Rigidbody.linearVelocity;
+            var from = Interpolator?.Invoke(puck.SynchronizedObject);
+            if (Samples == null || from == null || !from.HasSamples) return puck.SynchronizedObject.PredictedLinearVelocity;
+            var newest = Samples(from).Newest;
+            at = newest.Position;
+            return newest.LinearVelocity;
+        }
+
+        public static Vector3 SpeedOf(Puck puck) => SpeedOf(puck, out _);
+
+        private static readonly AccessTools.FieldRef<SynchronizedObject, SynchronizedObjectInterpolator> Interpolator = Field<SynchronizedObject, SynchronizedObjectInterpolator>("clientInterpolator");
+        private static readonly AccessTools.FieldRef<SynchronizedObjectInterpolator, SynchronizedObjectSampleRing> Samples = Field<SynchronizedObjectInterpolator, SynchronizedObjectSampleRing>("samples");
+
+        /// <summary>One of the game's own fields, or nothing if a later version of the game doesn't have it.</summary>
+        private static AccessTools.FieldRef<T, F> Field<T, F>(string name) where T : class
+        {
+            var field = AccessTools.Field(typeof(T), name);
+            if (field?.FieldType == typeof(F)) return AccessTools.FieldRefAccess<T, F>(field);
+            Log.Warn($"{typeof(T).Name}.{name} was not found, so the ring where the volleyball comes down is not exact");
+            return null;
         }
 
         // Whoever hosts the game gets no updates of it: there it is the ball itself.
@@ -87,6 +132,7 @@ namespace Dodgeball
         private void OnDestroy()
         {
             knocks?.Forget();
+            landing?.Remove();
             if (original) original.enabled = true;
             if (ball) Destroy(ball);
             if (trail) Destroy(trail.gameObject);

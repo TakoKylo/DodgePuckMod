@@ -19,6 +19,17 @@ namespace Dodgeball
             }
         }
 
+        /// <summary>At the start of a sentence.</summary>
+        public static string Number(int number) => number switch
+        {
+            1 => "One",
+            2 => "Two",
+            3 => "Three",
+            4 => "Four",
+            5 => "Five",
+            _ => number.ToString(),
+        };
+
         private static string Shot(BodyPart part)
         {
             switch (part)

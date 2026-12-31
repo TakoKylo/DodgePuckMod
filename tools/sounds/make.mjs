@@ -53,7 +53,7 @@ const sounds = {};
 const set = (name, target, list) => list.forEach((x, i) => sounds[`${name}-${i + 1}`] = finish(x, target));
 // Everything has the same loudness: how loud a knock is in the game is decided there, by its speed.
 const KNOCK = -13;
-const RUBBER = '675335', LARGE = '264127', DRUM = '124979', WOOD = '734241', DULL = '788247', WHACK = '569541', VOLLEY = '497968', CLOTH = '520943', PUNCH = '685204';
+const RUBBER = '675335', LARGE = '264127', DRUM = '124979', WOOD = '734241', DULL = '788247', WHACK = '569541', VOLLEY = '497968', CLOTH = '520943', PUNCH = '685204', SPIKE = '816991', WHISTLE = '218318', CHIRP = '538422';
 
 // The floor. The ball of the game is half a metre across, so everything is a bit deeper than the red playground ball it comes from.
 // The harder it lands, the more of the slap and of the hollow ring of a ball that size.
@@ -78,6 +78,14 @@ set('body', KNOCK, [[1.94, 0.95], [4.15, 1], [1.94, 1.08]].map(([at, p], i) =>
 // Somebody is hit by a throw: the slap on the shirt, the thump of the body and the ball that rings after it.
 set('hit', KNOCK + 1.5, [[2.52, 1], [2.52, 0.93], [13.41, 1], [2.52, 1.08]].map(([at, p], i) =>
   layers([cut(CLOTH, at, { pitch: p, from: 250, hold: 0.03, fall: 0.03, len: 0.3 }), -3], [cut(PUNCH, 0.065, { pitch: [0.95, 1.02, 0.9, 0.98][i], from: 60, hold: 0.05, fall: 0.04, len: 0.3 }), 0], [cut(DRUM, [11.83, 14.6, 10.2, 18.6][i], { pitch: [0.95, 0.9, 1, 0.97][i], from: 100, to: 5000, hold: 0.09, fall: 0.07 }), -2], [cut(LARGE, [1.97, 2.74, 3.46, 4.13][i], { pitch: 0.95, to: 700, hold: 0.09, fall: 0.07 }), -7])));
+
+// ---- volleyball ----
+// A stick that hits it hard: the hollow pop of a spiked volleyball, under the wood.
+set('smash', KNOCK + 0.5, [[0.36, 1], [0.36, 1.08], [0.36, 0.94], [0.36, 1.14]].map(([at, p], i) =>
+  layers([cut(SPIKE, at, { pitch: p, from: 80, hold: 0.07, fall: 0.05, len: 0.35 }), -3], [cut(WHACK, [1.83, 13.29, 7.26, 14.48][i], { pitch: [1.16, 1.1, 1.22, 1.13][i], from: 260, hold: 0.02, fall: 0.025, len: 0.2 }), 0], [slap(CLOTH, [2.52, 13.41, 2.52, 13.41][i], { from: 900, pitch: [1.1, 1, 1.18, 1.06][i] }), -1])));
+// The umpire's whistle in a hall: a blow with its ring for a point, a short one when somebody may serve. They pierce, so they are softer.
+set('whistle', KNOCK - 3, [1, 0.975, 1.02].map(p => cut(WHISTLE, 0.1, { pitch: p, from: 500, hold: 0.9, fall: 0.25, len: 1.25 })));
+set('serve', KNOCK - 6, [1.15, 1.18].map(p => cut(CHIRP, 0.02, { pitch: p, from: 500, hold: 0.3, fall: 0.08, len: 0.42 })));
 
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
 let bytes = 0; console.log('file            length  peak  loud  attack  T20   centre  octaves 63..8000, dB below the whole');

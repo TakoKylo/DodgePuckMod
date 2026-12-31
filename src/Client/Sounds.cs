@@ -121,7 +121,7 @@ namespace Dodgeball
         /// <summary>Every frame. In the other modes the places are the game's.</summary>
         public static void Tick()
         {
-            bool on = Loaded && Wire.State.Active;
+            bool on = Loaded && Playing.Either;
             if (!on && !nothing) return;
             voices.RemoveAll(voice => !voice);
             if (!on)

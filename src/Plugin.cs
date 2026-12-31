@@ -29,9 +29,11 @@ namespace Dodgeball
                 Runner.Create();
                 Runner.Ticked += OneCopy.Tick;
                 Runner.Ticked += Wire.Tick;
+                Runner.Ticked += VolleyWire.Tick;
                 Runner.Ticked += People.Tick;
                 if (!ApplicationManager.IsDedicatedGameServer) ClientSide.Start();
                 GameModes.Register(DodgeballGameMode.ModeName, new DodgeballGameMode());
+                GameModes.Register(VolleyballGameMode.ModeName, new VolleyballGameMode());
                 Log.Info("enabled, version " + Version);
                 return true;
             }
@@ -46,8 +48,10 @@ namespace Dodgeball
         public bool OnDisable()
         {
             GameModes.Unregister(DodgeballGameMode.ModeName);
+            GameModes.Unregister(VolleyballGameMode.ModeName);
             ClientSide.Stop();
             Wire.Shutdown();
+            VolleyWire.Shutdown();
             Runner.Remove();
             harmony?.UnpatchSelf();
             harmony = null;

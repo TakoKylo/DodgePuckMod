@@ -26,6 +26,9 @@ namespace Dodgeball
 
         private static readonly Dictionary<string, object> Ours = new Dictionary<string, object>();
 
+        /// <summary>Whether the mode that is about to end is followed by the other one in the gym.</summary>
+        public static bool StaysInGym { get; private set; }
+
         private static T Member<T>(T member, string name) where T : MemberInfo =>
             member ?? throw new MissingMemberException(nameof(GameModeManager), name);
 
@@ -98,8 +101,9 @@ namespace Dodgeball
         }
 
         /// <summary>
-        /// Server: ends the running mode and starts another in the same session. Never call this from
-        /// inside the running mode (a chat command, a vote): use <see cref="RequestSwitch"/>.
+        /// Server: ends the running mode and starts another in the same session. In hockey and in the gym everybody is
+        /// still in their position. Never call this from inside the running mode (a chat command, a vote): use
+        /// <see cref="RequestSwitch"/>.
         /// </summary>
         public static bool Switch(string name)
         {
@@ -108,18 +112,39 @@ namespace Dodgeball
             if (!Manager || !game || !server || !NetworkManager.Singleton.IsServer || !Manager.Level || !Exists(name)) return false;
 
             string previous = Current;
+            var last = Selected as IGymMode;
+            var seats = Seats.Taken(true);
             CancelVotes();
             game.Server_StopSlowMotion();
-            DisableMethod.Invoke(Manager, null);
-            // The next mode only sets itself up when the phase changes, and it also starts in warmup.
-            game.Server_SetGameState(GamePhase.None, 0, 1, 0, 0, false);
-            // The game reads the mode's name from here when it records a match.
-            server.ServerConfig.gameMode = name;
-            SelectMethod.Invoke(Manager, new object[] { name });
-            EnableMethod.Invoke(Manager, null);
+            // Clients have to clear up as soon as a mode is over: whatever comes next may be another mod's, and find the
+            // arena the way it was. From one game in the gym to the other they hear of the new one first, so there is
+            // always one on for them, and the gym stays up.
+            StaysInGym = last != null && name != previous && Ours.ContainsKey(name);
+            try
+            {
+                DisableMethod.Invoke(Manager, null);
+                // The next mode only sets itself up when the phase changes, and it also starts in warmup.
+                game.Server_SetGameState(GamePhase.None, 0, 1, 0, 0, false);
+                // The game reads the mode's name from here when it records a match.
+                server.ServerConfig.gameMode = name;
+                SelectMethod.Invoke(Manager, new object[] { name });
+                EnableMethod.Invoke(Manager, null);
+            }
+            finally
+            {
+                if (StaysInGym) last.SayOver();
+                StaysInGym = false;
+            }
+            if (Managers.Game.Phase == GamePhase.Warmup && HasHockeysPositions(Selected)) Seats.GiveBack(seats, !(Selected is IGymMode));
             Log.Info($"game mode changed from {previous ?? "none"} to {name}");
             return true;
         }
+
+        /// <summary>
+        /// Every mode has people choose their positions first, and here they have. In another mod's that can be a different
+        /// matter, as in baseball, so there they choose.
+        /// </summary>
+        private static bool HasHockeysPositions(object mode) => mode is IGymMode || mode?.GetType().Assembly == typeof(GameModeManager).Assembly;
 
         /// <summary>
         /// A vote belongs to the mode it was started in. One to start the game that passed after a change would

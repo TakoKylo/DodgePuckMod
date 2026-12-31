@@ -26,6 +26,13 @@ namespace Dodgeball
             Facet(color, new Vector3(0f, 1f, 0f), new Vector3(x0, y, z0), new Vector3(x0, y, z1), new Vector3(x1, y, z1), new Vector3(x1, y, z0));
         }
 
+        /// <summary>A sheet standing between two places on the floor, from one height to another, to be seen from both sides.</summary>
+        public void Sheet(Color color, Vector2 from, Vector2 to, float low, float high)
+        {
+            var normal = new Vector3(from.y - to.y, 0f, to.x - from.x).normalized;
+            Facet(color, normal, new Vector3(from.x, low, from.y), new Vector3(from.x, high, from.y), new Vector3(to.x, high, to.y), new Vector3(to.x, low, to.y));
+        }
+
         /// <summary>A flat ring facing up; an inner radius of 0 makes a disc.</summary>
         public void PaintRing(Color color, float y, float inner, float outer, int sides)
         {

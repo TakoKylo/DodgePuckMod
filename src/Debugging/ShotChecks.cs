@@ -406,9 +406,13 @@ namespace Dodgeball
         }
 
         /// <summary>On a ball: whether a stick and the floor really touched it in a step.</summary>
-        private sealed class Touches : MonoBehaviour
+        internal sealed class Touches : MonoBehaviour
         {
             public bool Stick, Floor, Other;
+
+            public bool Any => Stick || Floor || Other;
+            public string Say() => string.Join(" and ", new[] { Stick ? "a stick" : null, Floor ? "the floor" : null, Other ? "something else" : null }.Where(what => what != null));
+            public void Forget() => Stick = Floor = Other = false;
 
             private void OnCollisionEnter(Collision collision) => Note(collision);
             private void OnCollisionStay(Collision collision) => Note(collision);

@@ -25,6 +25,7 @@ namespace Dodgeball
         {
             ["scene"] = "[name filter] every scene object with a renderer, collider or light: path, layer, components, world bounds",
             ["puck"] = "components, layers and colliders of the first puck",
+            ["stick"] = "components, layers and colliders of the player's stick",
             ["positions"] = "player and puck start positions, goals",
             ["dodge"] = "mode, phase, score, who is out, back line, every player and ball",
             ["style"] = "[name filter] meshes (vertices, triangles) and material values of the arena",
@@ -49,6 +50,19 @@ namespace Dodgeball
             ["corner"] = "distance to the boards from the centre, every 5 degrees",
             ["watch"] = "the player, a bot that is out, gets the camera a person would",
             ["safe"] = "where the player would come back in now, and what is near it",
+            ["volley"] = "how the game of volleyball stands, every player and ball, in the court's own coordinates",
+            ["hit"] = "vx vy vz: the player hits the volleyball in play, and it goes off like that",
+            ["put"] = "x y z vx vy vz: the volleyball in play is there now and flies like that",
+            ["fly"] = "x y z vx vy vz [seconds]: follows a volleyball from there, and says where it was planned to be",
+            ["balls"] = "seconds [seed, how]: the player plays volleyballs that come down in front of them with their real stick (how: 1 waits on the floor, 2 holds it under the ball, 3 swings)",
+            ["serves"] = "seconds [seed, how]: everybody serves with their real stick, when it is their turn (how: 1 from the floor, 2 popped up first)",
+            ["contacts"] = "[stop]: from now on says of every step in which a stick has a volleyball how it came, how the physics sent it off and how it left",
+            ["misses"] = "from now on says of every volleyball that comes down how far everybody was from it",
+            ["run"] = "angle [1 to sprint]: how far the player gets that way from standing still, every half second",
+            ["trace"] = "seconds: where the volleyball and every bot are, and what they are up to",
+            ["team"] = "blue | red | spectator | none: the player goes to the screen for the teams and picks that one, or stays there",
+            ["seats"] = "the mode, everybody's team, position and phase, and what of the modes in the gym is still there",
+            ["falls"] = "[stop]: from now on says of everybody who is tipped over how they stood step by step, and what their body and stick touched",
             ["outline"] = "[mesh name] corners of one of the rink's meshes in the +x +z quarter, and its heights",
         };
 
@@ -60,6 +74,9 @@ namespace Dodgeball
                 case "puck":
                     var puck = PuckRegistry.GetPuck();
                     if (puck) DumpTree(puck.transform, 0); else Log.Info("no puck");
+                    break;
+                case "stick":
+                    if (player.Stick) DumpTree(player.Stick.transform, 0);
                     break;
                 case "positions": DumpPositions(); break;
                 case "dodge": DumpGame(); break;
@@ -126,6 +143,39 @@ namespace Dodgeball
                 case "corner": DumpBoards(); break;
                 case "watch": player.Server_SetGameState(PlayerPhase.Spectate); break;
                 case "safe": DumpSafePlace(player); break;
+                case "volley": VolleyChecks.Dump(); break;
+                case "hit":
+                    var hit = Numbers(args);
+                    VolleyChecks.Hit(player, new Vector3(hit[0], hit[1], hit[2]));
+                    break;
+                case "put":
+                    var put = Numbers(args);
+                    VolleyChecks.Put(new Vector3(put[0], put[1], put[2]), new Vector3(put[3], put[4], put[5]));
+                    break;
+                case "fly":
+                    var fly = Numbers(args);
+                    Runner.Run(VolleyChecks.Follow(new Vector3(fly[0], fly[1], fly[2]), new Vector3(fly[3], fly[4], fly[5]), fly.Length > 6 ? fly[6] : 3f));
+                    break;
+                case "balls":
+                    var balls = Numbers(args);
+                    Runner.Run(VolleyChecks.Balls(player, balls[0], balls.Length > 1 ? (int)balls[1] : 1, balls.Length > 2 ? (int)balls[2] : 0));
+                    break;
+                case "misses": VolleyChecks.Misses(); break;
+                case "serves": Runner.Run(VolleyChecks.Serves(Numbers(args)[0], args.Length > 1 ? (int)Numbers(args)[1] : 1, args.Length > 2 ? (int)Numbers(args)[2] : 1)); break;
+                case "contacts": VolleyChecks.Contacts(args.Length == 0 || args[0] != "stop"); break;
+                case "run":
+                    var run = Numbers(args);
+                    Runner.Run(VolleyChecks.Run(player, run[0], run.Length > 1 && run[1] > 0f));
+                    break;
+                case "trace": Runner.Run(VolleyChecks.Trace(Numbers(args)[0])); break;
+                case "team":
+                    // The screen for it comes up first, and that is what gives their position back.
+                    EventManager.Trigger(new PlayerTeamSelectRequested(player));
+                    var team = (PlayerTeam)System.Enum.Parse(typeof(PlayerTeam), args[0], true);
+                    if (team != PlayerTeam.None) Runner.NextFrame(() => EventManager.Trigger(new PlayerTeamChangeRequested(player, team)));
+                    break;
+                case "seats": DumpSeats(); break;
+                case "falls": if (args.Length > 0) FallChecks.Stop(); else FallChecks.Watch(); break;
                 case "outline": DumpOutline(args.Length > 0 ? args[0] : "Collider Barrier"); break;
                 default: Log.Warn("unknown debug action " + name); break;
             }
@@ -142,6 +192,7 @@ namespace Dodgeball
             {
                 PhysicsManager.OnBeforeSimulate -= Type;
                 EventManager.Trigger(new ChatCommandReceived(player.OwnerClientId, words[0].ToLower(), words.Skip(1).ToArray()));
+                FallChecks.Look();
             }
             PhysicsManager.OnBeforeSimulate += Type;
         }
@@ -185,11 +236,23 @@ namespace Dodgeball
             foreach (var c in t.GetComponents<Collider>())
                 line.Append(" | ").Append(c.GetType().Name).Append(c.enabled ? "" : " (off)").Append(c.isTrigger ? " trigger" : "")
                     .Append(' ').Append(Describe(c.bounds)).Append(" phys=").Append(c.sharedMaterial ? c.sharedMaterial.name + " b=" + c.sharedMaterial.bounciness + " f=" + c.sharedMaterial.dynamicFriction : "none")
-                    .Append(" include=").Append(c.includeLayers.value).Append(" exclude=").Append(c.excludeLayers.value);
+                    .Append(" include=").Append(c.includeLayers.value).Append(" exclude=").Append(c.excludeLayers.value).Append(" priority=").Append(c.layerOverridePriority);
             if (t.TryGetComponent<Rigidbody>(out var rb))
                 line.Append(" | mass=").Append(rb.mass).Append(" drag=").Append(rb.linearDamping).Append(" angDrag=").Append(rb.angularDamping).Append(" mode=").Append(rb.collisionDetectionMode);
             Log.Info(line.ToString());
             for (int i = 0; i < t.childCount; i++) DumpTree(t.GetChild(i), depth + 1);
+        }
+
+        private static void DumpSeats()
+        {
+            string tag = " #" + ++dumps;
+            Log.Info($"seats mode={GameModes.Current} configured={Managers.Server.ServerConfig?.gameMode} phase={Managers.Game.Phase} timescale={Time.timeScale} walls={Object.FindObjectsByType<Transform>(FindObjectsInactive.Exclude).Count(t => t.name.StartsWith("Volleyball "))} "
+                + $"legs={PlayerRegistry.GetPlayers().Count(p => p.PlayerBody && p.PlayerBody.transform.Find(BallBody.LegsName))} volleyballs={PuckRegistry.GetPucks().Count(p => p.GetComponent<VolleyBall>())} dodgeballs={PuckRegistry.GetPucks().Count(p => p.GetComponent<Flight>())} pucks={PuckRegistry.GetPucks().Count} "
+                + $"told={(Wire.State.Active ? "dodgeball" : "")}{(VolleyWire.State.Active ? "volleyball" : "")}{(Wire.State.Active || VolleyWire.State.Active ? "" : "none")}" + tag);
+            foreach (var p in PlayerRegistry.GetPlayers())
+                Log.Info($"seat {p.OwnerClientId} {p.Team} {p.Role} {(p.PlayerPosition ? p.PlayerPosition.Name.ToString() : "none")} {p.Phase} body={(bool)p.PlayerBody}"
+                    + (p.PlayerBody ? $" at={Arena.ToCourt(p.PlayerBody.transform.position):F1}" : "") + $" leaves={p.Stick && p.Stick.GetComponentsInChildren<Collider>(true).Any(c => c.layerOverridePriority > 1)}"
+                    + (p.TryGetComponent<BotInputDriver>(out var driver) ? $" brain={AccessTools.Field(typeof(BotInputDriver), "brain").GetValue(driver)?.GetType().Name}" : "") + tag);
         }
 
         private static void DumpPositions()

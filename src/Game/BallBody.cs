@@ -16,25 +16,36 @@ namespace Dodgeball
 
         private static PhysicsMaterial rubber;
 
-        public static void MakeBall(Puck puck, float radius, float bounciness)
+        /// <summary>Gives it the shape and the bounce. False if it has them already.</summary>
+        /// <param name="toSticks">How much larger it is for sticks than for everything else, in metres.</param>
+        public static bool Shape(Puck puck, float radius, float bounciness, float toSticks = 0f)
         {
-            if (puck.transform.Find(ColliderName)) return;
+            if (puck.transform.Find(ColliderName)) return false;
             puck.StickCollider.enabled = false;
             puck.IceCollider.enabled = false;
 
             if (!rubber) rubber = new PhysicsMaterial("Dodgeball") { dynamicFriction = 0.3f, staticFriction = 0.3f, bounceCombine = PhysicsMaterialCombine.Maximum };
             rubber.bounciness = bounciness;
 
-            var shape = new GameObject(ColliderName) { layer = puck.StickCollider.gameObject.layer };
+            // Competitive Adjustments can have skaters let pucks through. With more to say than they have, a ball still hits them.
+            var sphere = Sphere(puck, ColliderName, radius);
+            sphere.includeLayers = LayerMask.GetMask("Player Mesh");
+            if (toSticks <= 0f) return true;
+            var sticks = LayerMask.GetMask("Stick");
+            sphere.excludeLayers = sticks;
+            Sphere(puck, ColliderName + " for Sticks", radius + toSticks).excludeLayers = ~sticks;
+            return true;
+        }
+
+        private static SphereCollider Sphere(Puck puck, string name, float radius)
+        {
+            var shape = new GameObject(name) { layer = puck.StickCollider.gameObject.layer };
             shape.transform.SetParent(puck.transform, false);
             var sphere = shape.AddComponent<SphereCollider>();
             sphere.radius = radius;
             sphere.sharedMaterial = rubber;
-            // Competitive Adjustments can have skaters let pucks through. With more to say than they have, a ball still hits them.
-            sphere.includeLayers = LayerMask.GetMask("Player Mesh");
             sphere.layerOverridePriority = 1;
-            puck.gameObject.AddComponent<Flight>().Radius = radius;
-            puck.gameObject.AddComponent<SameBall>();
+            return sphere;
         }
 
         /// <summary>

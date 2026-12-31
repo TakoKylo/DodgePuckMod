@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace Dodgeball
 {
-    internal enum Surface { Floor, Wall, Post, Net, Stick, Ball, Body }
+    internal enum Surface { Floor, Wall, Post, Net, Stick, Ball, Body, Pane }
 
     /// <summary>
     /// What a ball sounds like when it knocks against something. The game does tell the clients of every knock,
@@ -30,6 +30,9 @@ namespace Dodgeball
         // From the game, volume 1 is this hard.
         private const float FullVolume = 30f;
 
+        // A volleyball that a stick hits harder than this gives a smack.
+        private const float Smack = 8f;
+
         private const float HeadHeight = 1.7f, BodyRadius = 0.35f;
 
         // Whatever moves is somewhere else by the time the update is here: a swung stick by half a metre.
@@ -48,6 +51,8 @@ namespace Dodgeball
         private Vector3 at, speed;
         private double updatedAt = -1;
 
+        private Vector3 came;                   // how fast, to what it knocked against last
+
         private Vector3 push, pushedAt;         // by a stick, and not heard yet
         private float pushedSince;
 
@@ -57,7 +62,10 @@ namespace Dodgeball
         private static Vector3 clash;           // where two balls last met
         private static float clashAt = -1f;
 
-        private static float Radius => Wire.State.Court.BallRadius;
+        private static float Radius => Playing.BallRadius;
+
+        // A volleyball is lighter than a dodgeball.
+        private static float Pitch => Playing.Volleyball ? 1.1f : 1f;
 
         /// <summary>Null when the recordings are missing: then the game's knocks stay as they are.</summary>
         public static Knocks Of(Puck puck)
@@ -113,7 +121,7 @@ namespace Dodgeball
             if (first || passed <= 0f || passed > 0.25f) return;
 
             // Drag changes the speed as well, and so does a stick that carries the ball along, but only little at a time.
-            var jolt = velocity - before - Physics.gravity * passed;
+            var jolt = velocity - before - Playing.Fall * passed;
             if (jolt.magnitude < Softest * Bounce + 40f * passed)
             {
                 LetGo();
@@ -126,7 +134,8 @@ namespace Dodgeball
             var turn = before - velocity;
             float met = Mathf.Clamp(Vector3.Dot(position - velocity * passed - from, turn) / turn.sqrMagnitude, 0f, passed);
             var place = from + before * met;
-            if (!(Against(place, before + Physics.gravity * passed, jolt.normalized) is Surface surface)) return;
+            came = before + Playing.Fall * passed;
+            if (!(Against(place, came, jolt.normalized) is Surface surface)) return;
             if (surface != Surface.Stick)
             {
                 // Two balls share it: each only gets half.
@@ -152,13 +161,25 @@ namespace Dodgeball
             // A ball that a stick lifts off the floor, or takes away from the wall, didn't come at them.
             bool Into(float speed, float side, float back) => speed * side > 0.5f && back * side < -0.5f;
             if (place.y - Radius < Arena.FloorY + 0.08f && Into(coming.y, -1f, push.y)) return Surface.Floor;
+            var field = VolleyWire.State.Court;
+            bool volley = Playing.Volleyball;
             float side = Mathf.Sign(place.x), end = Mathf.Sign(place.z);
-            var corner = Arena.OnFloor(side * Court.HalfWidth, end * Court.HalfLength);
-            if ((corner.x - place.x) * side < Radius + 0.1f && Into(coming.x, side, push.x)) return Surface.Wall;
-            if ((corner.z - place.z) * end < Radius + 0.1f && Into(coming.z, end, push.z)) return Surface.Wall;
+            var corner = volley ? Arena.OnFloor(side * field.HalfWidth, end * field.HalfLength) : Arena.OnFloor(side * Court.HalfWidth, end * Court.HalfLength);
+            if ((corner.x - place.x) * side < Radius + 0.1f && Into(coming.x, side, push.x)) return WallAt(place);
+            if ((corner.z - place.z) * end < Radius + 0.1f && Into(coming.z, end, push.z)) return WallAt(place);
 
-            if (Physics.CheckSphere(place, Radius + 0.1f, LayerMask.GetMask("Goal Post"), QueryTriggerInteraction.Ignore)) return Surface.Post;
-            if (Physics.CheckSphere(place, Radius + 0.1f, LayerMask.GetMask("Goal Net"), QueryTriggerInteraction.Ignore)) return Surface.Net;
+            if (volley)
+            {
+                var at = Arena.ToCourt(place);
+                if (VolleyCourt.Roof - at.y < Radius + 0.15f && Into(coming.y, 1f, push.y)) return Surface.Net;
+                // Sticks go through it, so a ball next to it can also have been hit away from it.
+                if (Mathf.Abs(at.z) < Radius + 0.2f && at.y < field.OverNet + 0.1f && (Into(coming.z, -Mathf.Sign(at.z), push.z) || at.y > field.NetHeight && Into(coming.y, -1f, push.y))) return Surface.Net;
+            }
+            else
+            {
+                if (Physics.CheckSphere(place, Radius + 0.1f, LayerMask.GetMask("Goal Post"), QueryTriggerInteraction.Ignore)) return Surface.Post;
+                if (Physics.CheckSphere(place, Radius + 0.1f, LayerMask.GetMask("Goal Net"), QueryTriggerInteraction.Ignore)) return Surface.Net;
+            }
 
             // Of what moves, the nearest.
             Surface? nearest = null;
@@ -186,6 +207,21 @@ namespace Dodgeball
                 }
             }
             return nearest;
+        }
+
+        /// <summary>The gym's own walls are padded. Around the volleyball court there are pads, panes and netting, one over the other.</summary>
+        private static Surface WallAt(Vector3 place)
+        {
+            if (!Playing.Volleyball) return Surface.Wall;
+            float high = Arena.ToCourt(place).y;
+            return high < VolleyView.PadsTop ? Surface.Wall : high < VolleyView.PanesTop ? Surface.Pane : Surface.Net;
+        }
+
+        /// <summary>The net between the teams swings when a ball gets into it.</summary>
+        private void Swing(Vector3 place)
+        {
+            var at = Arena.ToCourt(place);
+            if (Mathf.Abs(at.z) < 1f && at.y < VolleyWire.State.Court.OverNet + 0.2f) VolleyView.HitNet(at, Arena.WayOnCourt(came).z);
         }
 
         private static float Apart(Vector3 point, Vector3 from, Vector3 to)
@@ -228,17 +264,24 @@ namespace Dodgeball
             float volume = Mathf.Pow(Mathf.Clamp01(hard / Hardest), 0.85f);
             switch (surface)
             {
-                case Surface.Floor: Sounds.Play(hard < 3.5f ? "floor-soft" : hard < 9f ? "floor" : "floor-hard", place, volume); break;
-                case Surface.Wall: Sounds.Play("wall", place, volume); break;
-                case Surface.Stick: Sounds.Play("stick", place, volume); break;
+                case Surface.Floor: Sounds.Play(hard < 3.5f ? "floor-soft" : hard < 9f ? "floor" : "floor-hard", place, volume, pitch: Pitch); break;
+                case Surface.Wall: Sounds.Play("wall", place, volume, pitch: Pitch); break;
+                case Surface.Pane: Sounds.Play(hard < 5f ? "floor" : "floor-hard", place, volume, pitch: 0.9f); break;
+                case Surface.Stick:
+                    if (Playing.Volleyball && hard > Smack) Sounds.Play("smash", place, volume);
+                    else Sounds.Play("stick", place, volume, pitch: Pitch);
+                    break;
                 case Surface.Ball:
                     // Both balls come here, and that is one sound.
                     if (Time.unscaledTime - clashAt < 0.05f && Vector3.Distance(clash, place) < 1f) break;
                     (clash, clashAt) = (place, Time.unscaledTime);
-                    Sounds.Play("ball", place, volume);
+                    Sounds.Play("ball", place, volume, pitch: Pitch);
                     break;
-                case Surface.Body: Sounds.Play("body", place, volume); break;
-                case Surface.Net: Sounds.Play("body", place, volume * 0.5f); break;
+                case Surface.Body: Sounds.Play("body", place, volume, pitch: Pitch); break;
+                case Surface.Net:
+                    Sounds.Play("body", place, volume * 0.5f, pitch: Pitch);
+                    if (Playing.Volleyball) Swing(place);
+                    break;
                 case Surface.Post:
                     Sounds.Play("ball", place, volume);
                     // It rings, but less than from a puck.

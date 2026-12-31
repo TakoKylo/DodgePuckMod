@@ -1,6 +1,6 @@
-# The gym and the ball
+# The gym, the ball and the volleyball court
 
-What the bundles in `assets/gym` and `assets/ball` are made with. The mod only loads them, so none of this is needed to build the mod.
+What the bundles in `assets/gym`, `assets/ball` and `assets/volley` are made with. The mod only loads them, so none of this is needed to build the mod.
 
 1. `builder` (C#, no game needed) models the hall and what is seen through its windows, draws everything that is printed or painted, makes the textures and works out the light of the lamps. It writes to `out`.
 2. `unity` (Unity 6000.2.15f1, no packages) turns that into bundles. The shaders are in `unity/Assets/Gym`. The floor's shader also paints the lines of the court.
@@ -18,11 +18,23 @@ What the bundles in `assets/gym` and `assets/ball` are made with. The mod only l
 | `Afar.cs` | what things are drawn with from further away, made from the full ones |
 | `Baker.cs`, `Rays.cs`, `Export.cs` | the light, and the files for Unity |
 | `Ball.cs`, `Ball.Skins.cs` | the ball of the game, and those that lie around |
+| `Hall.Volley.cs`, `Ball.Volley.cs` | the volleyball court that is put up in the hall, and the ball for it: see below |
 | `Check.cs`, `Loose.cs`, `Rests.cs`, `Through.cs`, `Stretch.cs`, `Studio.cs` | tools, see below |
 
 Things are built in a place of their own (`In`, `Stood`, `Hung`, `Up`): x to the right, y up, z away from whoever uses them, in metres.
 
 Everything small comes in two versions: one with all its detail, and a rougher one that takes over 18 to 24 m away. The rougher one is made from the full one by `Afar.cs`. It merges corners as long as nothing moves more than 8 mm (a pixel is 33 mm wide at 24 m), leaves out what would be smaller than a pixel, and gives each corner the light of the full one's corners it replaces. So nothing should change when the game goes from one to the other. `Twice` still models a rough version by hand as well, without anything in `Fine(...)`, but only the groups listed in `ByHand` use it: they hardly look different that way and are far simpler.
+
+## The volleyball court
+
+It is a small bundle of its own, for as long as volleyball is played: the walls with their pads and panes, the netting above them, the net, what stands beside the court, the banners over "DODGEBALL" on the end walls, another floor and another ball. It has hardly any pictures or materials of its own. The parts are painted with the hall's (`Atlas.cs`), and the mod gives them those of the gym that is up (`Furnish` in `src/Client/Gym.cs`). So whatever is written or drawn on them has to be in the hall's pictures already, or `art` and the whole gym have to be made anew.
+
+- It is made 18 x 28 m, with the net at 2.2 m. For other sizes the mod stretches the walls, the netting and the net, and moves what stands beside them (`Fit` in `src/Client/VolleyView.cs`). The numbers are in `Hall.Volley.cs` and there, and have to match.
+- The names of the parts say what happens to them: "Walls", "Netting" and "Net" move as a whole, what begins with "volley banner" rolls down from its top, and everything else that begins with "volley" comes up out of the floor beside the court.
+- `VolleyFloor.shader` is the hall's floor with a painted court in it. The size of the paint comes from the mod, so it can grow from the middle. `Floor.hlsl` is what both floors share; `VolleyMaker.Same` in `unity` says whether dodgeball's floor still compiles to the same as before a change there.
+- `VolleyNet.shader` draws the net's cords and tapes, and has it swing where the mod says a ball has hit it.
+
+`./volley.sh Quick` makes all of it in half a minute, from what the last `go.sh` has left in `out`.
 
 ## What isn't drawn
 
@@ -65,6 +77,9 @@ cp unity/Build/gym*.bundle ../../assets/gym/               # ./release.sh does t
 
 ./ball.sh Build                                            # the ball, all of it
 cp unity/Build/ball.bundle ../../assets/ball/
+
+./volley.sh Build                                          # the volleyball court and its ball
+cp unity/Build/volley.bundle ../../assets/volley/
 ```
 
 The gym comes in eight files, so that the game can read them side by side: `gym.bundle` has the prefab, the materials and the shaders, `gym-1` to `gym-5` the shapes, `gym-6` and `gym-7` the pictures. How many there are is written down in two places that have to match: `ShapeFiles` and `PictureFiles` in `unity/Assets/Editor/Gym.cs`, and `Parts` in the mod's `src/Client/Gym.cs`.

@@ -19,6 +19,9 @@ They are from [Freesound](https://freesound.org), all given away by their author
 | [497968](https://freesound.org/s/497968/) | Volleyball outdoor hit-2 | 16HPanskaResatko_Matej | body |
 | [520943](https://freesound.org/s/520943/) | Damp Sock Body Hits | MuteLoops | wall, body, hit |
 | [685204](https://freesound.org/s/685204/) | BodyHit1 | Shakedown_M | hit |
+| [816991](https://freesound.org/s/816991/) | volleyball spike | Luisa_Sanchez | smash |
+| [218318](https://freesound.org/s/218318/) | Referee whistle blow, gymnasium | SpliceSound | whistle |
+| [538422](https://freesound.org/s/538422/) | Referee whistle sound | Rosa-Orenes256 | serve |
 
 ## Making them
 
@@ -29,4 +32,4 @@ node make.mjs                       # into out, with a table of what came out
 node make.mjs ../../assets/sounds   # and into the mod
 ```
 
-A file is called after what the ball knocked against, with a number behind it. The mod picks one of them each time, so another `floor-6.wav` is all it takes for more variety. It reads plain 16 bit WAV files only: an MP3 begins with some silence, and a knock has to come at once.
+A file is called after what the ball knocked against, with a number behind it. In volleyball a hard hit with a stick is "smash", and the umpire has "whistle" and "serve". The mod picks one of them each time, so another `floor-6.wav` is all it takes for more variety. It reads plain 16 bit WAV files only: an MP3 begins with some silence, and a knock has to come at once.

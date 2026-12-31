@@ -53,9 +53,13 @@ static class Program
             case "balls": Ball.Skins(Path.Combine(Home, "sources"), Out("textures")); break;
             // The ball's two cube maps and the writing on it
             case "ball": Ball.Make(Path.Combine(Home, "sources"), Out("ball")); break;
+            // volley <quality> [pictures]: the volleyball court that is put up in the hall. Without an export when pictures are asked for
+            case "volley": Volley(float.Parse(args[1]), args.Length > 2 ? args[2].Split(',') : null); break;
+            // volleyball: the two cube maps of the ball it is played with
+            case "volleyball": Ball.Volleyball(Path.Combine(Home, "sources"), Out("volley")); break;
             // balllight <quality>: the light on something the size of a ball, by the way it faces
             case "balllight": BallLight(float.Parse(args[1])); break;
-            default: Console.WriteLine("textures | art | hall <quality> [pictures] | check [hall|outside] [eyes] | loose [outside] | through [outside] [0 to 9] [names...] | rests [outside] [names...] | stretch [how much] [outside] | formats | places <x,y,z> [radius] | views | who <x,y,z> [radius] | ask <view> <x,y>... | afar [how much coarser] [names...] | costs [how many] | prop <methods> [angles] [name] | balls | ball | balllight <quality>"); return 1;
+            default: Console.WriteLine("textures | art | hall <quality> [pictures] | check [hall|outside] [eyes] | loose [outside] | through [outside] [0 to 9] [names...] | rests [outside] [names...] | stretch [how much] [outside] | formats | places <x,y,z> [radius] | views | who <x,y,z> [radius] | ask <view> <x,y>... | afar [how much coarser] [names...] | costs [how many] | prop <methods> [angles] [name] | balls | ball | volley <quality> [pictures] | volleyball | balllight <quality>"); return 1;
         }
         Console.WriteLine($"{args[0]} done after {watch.Elapsed.TotalSeconds:0.0} s");
         return 0;
@@ -113,6 +117,24 @@ static class Program
         foreach (var name in model.Charts.Select(c => c.Name).Distinct().Where(n => !n.Contains(' '))) { var c = model.Charts.Where(x => x.Name == name).SelectMany(x => x.Light).ToArray(); if (c.Length > 0) { var mean = c.Aggregate(Vector3.Zero, (a, b) => a + b) / c.Length; var sorted = c.Select(Baker.Luma).OrderBy(x => x).ToArray(); Console.WriteLine($"  light on {name}: {mean.X:0.00} {mean.Y:0.00} {mean.Z:0.00}, from {sorted[sorted.Length / 20]:0.00} to {sorted[sorted.Length * 19 / 20]:0.00}"); } }
         if (pictures != null) Pictures.Take(baker, Shots(), pictures, Out("looks")); else Export.Write(model, baker, Out("hall"), Mirror(256), quality > 0.5f ? 2048 : 1024);
         Console.WriteLine($"baked after {watch.Elapsed.TotalSeconds:0.0} s");
+    }
+
+    /// <summary>
+    /// The hall gives the light and the shadows, but only what belongs to the court is written: lit at its corners, for the materials that
+    /// the hall has in the game already. The hall's own light stays as it is, so nothing here throws a shadow on its floor (that is the shader's work).
+    /// </summary>
+    static void Volley(float quality, string[] pictures)
+    {
+        var watch = Stopwatch.StartNew(); var art = Art.Load(Out("textures")); var model = new Model(); var lamps = new List<Lamp>(); new Hall(model, lamps, art).Build(); int before = model.Count, had = lamps.Count;
+        new Hall(model, lamps, art).Volleyball(); bool Mine(string own) => own != null && (Hall.VolleyParts.Contains(own) || own.StartsWith("Near " + Hall.VolleyThings) || own.StartsWith(Builder.Far + Hall.VolleyThings));
+        if (lamps.Count != had) throw new InvalidOperationException("a lamp of the court would not shine on the hall"); Afar.Run(model, n => n.StartsWith(Hall.VolleyThings));
+        Console.WriteLine($"modelled after {watch.Elapsed.TotalSeconds:0.0} s: {(model.Count - before) / 1000}k triangles of {model.Count / 1000}k");
+        foreach (var chart in model.Charts) chart.Density *= 0.4f;
+        var baker = new Baker(model) { Albedo = new Skins(Out("textures")).At, DirectRays = Math.Max(24, (int)(160 * quality)), BounceRays = Math.Max(24, (int)(240 * quality)), Bounces = quality < 0.2f ? 2 : 3, Only = p => Mine(p.Own) };
+        baker.Lamps.AddRange(lamps); baker.Run(); Console.WriteLine($"baked after {watch.Elapsed.TotalSeconds:0.0} s");
+        if (pictures != null) { Pictures.Take(baker, Shots(), pictures, Out("looks")); return; }
+        var hall = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Out("hall"), "gym.json"))).RootElement.GetProperty("zones").EnumerateArray().First(z => z.GetProperty("name").GetString() == nameof(Zone.Hall));
+        Export.Set(model, Out("volley"), hall.GetProperty("width").GetInt32(), hall.GetProperty("height").GetInt32(), Mine);
     }
 
     static void BallLight(float quality)

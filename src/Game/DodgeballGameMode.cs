@@ -18,7 +18,7 @@ namespace Dodgeball
     /// Rounds use the game's own phases: FaceOff (lined up), Play, BlueScore/RedScore (round won) or
     /// Intermission (round drawn). The period number is the round, and overtime is sudden death.
     /// </summary>
-    public sealed partial class DodgeballGameMode : PublicGameMode<DodgeballConfig>
+    public sealed partial class DodgeballGameMode : GymGameMode<DodgeballConfig>
     {
         public const string ModeName = "dodgeball";
 
@@ -28,17 +28,6 @@ namespace Dodgeball
         private const float BallRecall = 8f, RecallInside = 0.5f;    // the same in sudden death
         private const float BehindGoal = 41.5f;
         private const float OutOfBounds = 60f;
-
-        // How often the face-off starts over for a team with nobody in position, before giving up.
-        private const int MaxFaceOffsWaited = 5;
-
-        private static readonly PlayerTeam[] Teams = { PlayerTeam.Blue, PlayerTeam.Red };
-
-        private sealed class Tally
-        {
-            public int Hits;
-            public int Revives;
-        }
 
         /// <summary>
         /// Who last had a stick on a ball, and the opponent whose shot it was if they only just did. This
@@ -51,10 +40,7 @@ namespace Dodgeball
             public float TippedAt;
         }
 
-        private readonly EventListener listener = new EventListener();
-        private readonly Dictionary<PlayerPosition, Vector3> hockeyStarts = new Dictionary<PlayerPosition, Vector3>();
         private readonly Dictionary<Puck, Throw> throws = new Dictionary<Puck, Throw>();
-        private readonly Dictionary<Player, Tally> tallies = new Dictionary<Player, Tally>();
         private readonly List<Puck> toRecycle = new List<Puck>();
         private readonly List<float> toPlace = new List<float>();
         private readonly HashSet<ulong> live = new HashSet<ulong>();
@@ -66,8 +52,6 @@ namespace Dodgeball
         private double closingSince;
         private float nextLiveCheck;
         private bool sidesClosing;
-        private bool clockStopped;
-        private int faceOffsWaited;
         private int placeAfterFrame;
 
         private const string SettingsFile = "./dodgeball_game_mode_config.json";
@@ -78,9 +62,7 @@ namespace Dodgeball
         {
         }
 
-        // The game's backend records matches as hockey.
-        protected override bool CanCreateMatch => false;
-        protected override bool HasWarmupPucks => false;
+        private protected override string Title => ModeName;
 
         internal bool InSuddenDeath => GameManager.Phase == GamePhase.Play && GameManager.IsOvertime;
         private float SuddenDeathSeconds => InSuddenDeath && closingSince > 0 ? (float)(Wire.Now - closingSince) : 0f;
@@ -94,76 +76,48 @@ namespace Dodgeball
             return base.Initialize(level, serverManager, gameManager, chatManager, replayManager, voteManager, audioManager);
         }
 
-        // The first thing Initialize does that has both the level and the config, and still before warmup starts.
-        protected override void HandleConfigLoaded()
+        private protected override void PutUp()
         {
-            base.HandleConfigLoaded();
             court = Court.From(Config);
-            Arena.Is(Level);
-            MoveStarts();
             walls = new Walls(Level);
-            listener.Subscribe<PuckSpawned>(message => { if (!message.Puck.IsReplay) BallBody.MakeBall(message.Puck, Config.ballRadius, Config.ballBounciness); });
-            listener.Subscribe<PlayerBodySpawned>(message => { if (message.PlayerBody.Player && !message.PlayerBody.Player.IsReplay) BallBody.AddLegs(message.PlayerBody); });
-            PhysicsManager.OnAfterSimulate += Tick;
-            PublishState(true);
         }
 
-        public override bool Dispose()
+        private protected override void TakeDown()
         {
-            if (!IsInitialized) return false;
-            PhysicsManager.OnAfterSimulate -= Tick;
-            listener.Dispose();
-            GameManager.Server_StopSlowMotion();
-            EventManager.Trigger<PucksDespawnRequested>();
             ResetRound();
             Knockdown.Clear();
-            tallies.Clear();
             walls?.Remove();
             walls = null;
-            foreach (var body in PlayerRegistry.GetPlayerBodies()) BallBody.RemoveLegs(body);
-            foreach (var start in hockeyStarts)
-                if (start.Key) start.Key.transform.localPosition = start.Value;
-            hockeyStarts.Clear();
-            // Test bots go back to playing hockey.
-            BotManager.Server_SetBotBehavior(BotManager.DefaultBehavior);
-            PublishState(false);
-            return base.Dispose();
         }
 
-        /// <summary>
-        /// Moves the hockey starting positions to where dodgeball wants them. The game spawns everyone
-        /// from these, bots included. Only the server's copies move.
-        /// </summary>
-        private void MoveStarts()
+        private protected override void MakeBall(Puck puck)
         {
-            foreach (var position in PlayerRegistry.GetPlayerPositions())
-            {
-                if (!PlayerUtils.IsPlayingTeam(position.Team)) continue;
-                hockeyStarts[position] = position.transform.localPosition;
-                var start = Arena.ToCourt(position.transform.position);
-                // The goalie starts behind the back line, and a bot may still take the spot.
-                float furthest = Mathf.Max(0f, court.BackLine - 2f);
-                start.z = Court.Side(position.Team) * Mathf.Min(Mathf.Abs(start.z) + Config.spawnSetback, furthest);
-                position.transform.position = Arena.ToWorld(start);
-            }
+            if (!BallBody.Shape(puck, Config.ballRadius, Config.ballBounciness)) return;
+            puck.gameObject.AddComponent<Flight>().Radius = Config.ballRadius;
+            puck.gameObject.AddComponent<SameBall>();
         }
+
+        /// <summary>Further back than for a face-off. The goalie starts behind the back line, and a bot may still take the spot.</summary>
+        private protected override Vector3 StartOf(PlayerPosition position, Vector3 inHockey)
+        {
+            float furthest = Mathf.Max(0f, court.BackLine - 2f);
+            inHockey.z = Court.Side(position.Team) * Mathf.Min(Mathf.Abs(inHockey.z) + Config.spawnSetback, furthest);
+            return inHockey;
+        }
+
+        private protected override BotBrain NewBrain(bool plays) => new TestBotBrain(this, plays);
+
+        private protected override string TestStarted =>
+            "Test round. /skip goes to sudden death, /time changes the clock, /bots still makes targets of the bots, /bots clear removes them";
+
+        private protected override string BotsWait => ". They are in from the next round";
 
         // ---- match flow ----
 
         protected override void StartGame(GamePhase phase = GamePhase.Warmup)
         {
             ResetRound();
-            tallies.Clear();
-            var seats = SeatsToKeep();
             base.StartGame(phase);
-            foreach (var seat in seats)
-                if (!seat.Value.IsClaimed) seat.Value.Server_Claim(seat.Key);
-        }
-
-        protected override void ClearGameResult()
-        {
-            base.ClearGameResult();
-            foreach (var player in PlayerRegistry.GetPlayers()) ShowTally(player);
         }
 
         protected override void HandleWarmupStarted()
@@ -181,42 +135,13 @@ namespace Dodgeball
             SpawnBalls();
         }
 
-        protected override void HandleFaceOffTimedOut()
-        {
-            var empty = Teams.Where(t => Fielded(t) == 0).ToList();
-            if (empty.Count > 0)
-            {
-                // Someone still choosing a position should not cost their team the round.
-                if (faceOffsWaited == 0)
-                    Broadcast($"Waiting for {string.Join(" and ", empty.Select(TeamName))} to pick positions...");
-                if (++faceOffsWaited > MaxFaceOffsWaited)
-                {
-                    faceOffsWaited = 0;
-                    StartGame();
-                    return;
-                }
-                GameManager.Server_SetGameState(null, Config.phaseDurationMap[GamePhase.FaceOff]);
-                return;
-            }
-            faceOffsWaited = 0;
-            GameManager.Server_SetGameState(GamePhase.Play, Config.phaseDurationMap[GamePhase.Play], isOvertime: false);
-        }
-
-        private int Fielded(PlayerTeam team) => PlayerRegistry.GetPlayersByTeam(team).Count(p => CanPlayerEnterPhase(p, PlayerPhase.Play));
-
-        // Not the base: it drops the hockey puck. The balls are already on the line.
-        protected override void HandlePlayStarted()
-        {
-        }
-
         protected override void HandlePlayTimedOut()
         {
             int blue = Standing(PlayerTeam.Blue), red = Standing(PlayerTeam.Red);
             if (!GameManager.IsOvertime && Config.suddenDeath)
             {
-                // No clock from here: it goes on until one team has nobody left. Tick starts it again.
-                GameManager.Server_StopTicking();
-                clockStopped = true;
+                // No clock from here: it goes on until one team has nobody left. Step starts it again.
+                StopClock();
                 sidesClosing = false;
                 closingSince = Wire.Now;
                 stateDirty = true;
@@ -301,30 +226,17 @@ namespace Dodgeball
             else base.PreparePlayerForGamePhase(player, gamePhase);
         }
 
-        protected override void HandlePlayerPositionClaimRequested(Player player, PlayerPosition position)
-        {
-            if (position.Role == PlayerRole.Goalie)
-            {
-                Server_SendErrorMessage(player, "There are no goalies in dodgeball. Pick another position.");
-                return;
-            }
-            base.HandlePlayerPositionClaimRequested(player, position);
-        }
-
         protected override void HandlePlayerTeamChanged(Player player, PlayerTeam oldPlayerTeam, PlayerTeam newPlayerTeam)
         {
             base.HandlePlayerTeamChanged(player, oldPlayerTeam, newPlayerTeam);
             StopWaiting(player);
-            ShowTally(player);
         }
 
         protected override void HandlePlayerLeft(Player player)
         {
             base.HandlePlayerLeft(player);
             StopWaiting(player);
-            tallies.Remove(player);
             protectedUntil.Remove(player);
-            SendBotsHome(player);
         }
 
         protected override void HandlePlayerBodyDespawned(PlayerBody playerBody)
@@ -371,7 +283,6 @@ namespace Dodgeball
             return At(x);
         }
 
-        // None of the touch handlers call the base, which keeps hockey statistics: shots, saves, possession.
         protected override void HandlePuckTouched(Puck puck, Player player, bool isStick)
         {
             if (isStick && !IsOut(player)) TakeBall(puck, player);
@@ -396,28 +307,11 @@ namespace Dodgeball
             throws[puck] = now;
         }
 
-        protected override void HandlePuckReleased(Puck puck, Player player, bool isStick, Vector3 position, Vector3 velocity, float releasedAt)
-        {
-        }
-
-        protected override void HandlePuckControlGained(Puck puck, Player player)
-        {
-        }
-
-        protected override void HandlePuckControlLost(Puck puck, Player player, PuckControlLossReason reason)
-        {
-        }
-
         protected override void HandlePuckDespawned(Puck puck)
         {
             base.HandlePuckDespawned(puck);
             throws.Remove(puck);
             toRecycle.Remove(puck);
-        }
-
-        // Body checks are allowed, but the base would show them as hockey hits.
-        protected override void HandlePlayerBodyTackled(PlayerBody playerBody, PlayerBody targetPlayerBody)
-        {
         }
 
         private void JudgeTouches()
@@ -455,8 +349,7 @@ namespace Dodgeball
                 return;
             }
 
-            if (thrower.Team != player.Team) TallyOf(thrower).Hits++;
-            ShowTally(thrower);
+            if (thrower.Team != player.Team) Credit(thrower, 1);
             var push = Vector3.ProjectOnPlane(touch.Velocity, Vector3.up);
             PutOut(player, Vector3.ClampMagnitude(push * 0.2f, 4f));
             if (throws.TryGetValue(puck, out var ball))
@@ -494,11 +387,7 @@ namespace Dodgeball
             var revived = ReviveNext(scoring);
             if (!revived) return;
 
-            if (scorer)
-            {
-                TallyOf(scorer).Revives++;
-                ShowTally(scorer);
-            }
+            Credit(scorer, 0, 1);
             Announce(new GameEvent { What = Happening.Revived, Subject = Id(revived), Other = Id(scorer), Team = scoring, Where = puck.transform.position },
                 $"{PlayerUtils.GetColoredUsername(revived)} is back in" + (scorer ? $", thanks to {PlayerUtils.GetColoredUsername(scorer)}" : ""));
         }
@@ -508,8 +397,7 @@ namespace Dodgeball
         {
             Player tipper = ball.By, shooter = ball.TippedFrom;
             if (!IsStanding(shooter) || IsProtected(shooter)) return;
-            TallyOf(tipper).Hits++;
-            ShowTally(tipper);
+            Credit(tipper, 1);
             PutOut(shooter, Vector3.zero);
             Announce(new GameEvent { What = Happening.TippedIn, Subject = Id(shooter), Other = Id(tipper), Team = shooter.Team, Where = puck.transform.position },
                 $"{PlayerUtils.GetColoredUsername(tipper)} tipped in a shot by {PlayerUtils.GetColoredUsername(shooter)}, who is out");
@@ -517,14 +405,9 @@ namespace Dodgeball
 
         // ---- every physics step ----
 
-        private void Tick(float deltaTime)
+        private protected override void Step(float deltaTime)
         {
-            if (!IsInitialized) return;
-            if (clockStopped && !InSuddenDeath)
-            {
-                clockStopped = false;
-                GameManager.Server_StartTicking();
-            }
+            if (!InSuddenDeath) StartClock();
             JudgeTouches();
             ShowLiveBalls();
             if (GameManager.Phase == GamePhase.Play) CheckLines();
@@ -631,15 +514,7 @@ namespace Dodgeball
 
         private void CheckRound()
         {
-            if (!GameplayUtils.IsGameInProgress(GameManager.Phase)) return;
-            var gone = Teams.Where(t => PlayerRegistry.CountPlayersByTeam(t) == 0).ToList();
-            if (gone.Count > 0)
-            {
-                Broadcast($"{string.Join(" and ", gone.Select(TeamName))} {(gone.Count > 1 ? "have" : "has")} nobody left. Back to warmup.");
-                StartGame();
-                return;
-            }
-            if (GameManager.Phase != GamePhase.Play) return;
+            if (EndedForWantOfPlayers() || GameManager.Phase != GamePhase.Play) return;
             bool blue = Standing(PlayerTeam.Blue) > 0, red = Standing(PlayerTeam.Red) > 0;
             if (blue && red) return;
             EndRound(blue ? PlayerTeam.Blue : red ? PlayerTeam.Red : PlayerTeam.None);
@@ -647,20 +522,7 @@ namespace Dodgeball
 
         // ---- telling everyone ----
 
-        private Tally TallyOf(Player player)
-        {
-            if (!tallies.TryGetValue(player, out var tally)) tallies[player] = tally = new Tally();
-            return tally;
-        }
-
-        /// <summary>The scoreboard's goals and assists columns show hits and revives.</summary>
-        private void ShowTally(Player player)
-        {
-            var tally = TallyOf(player);
-            player.Server_SetPoints(tally.Hits, tally.Revives);
-        }
-
-        private void PublishState(bool active)
+        private protected override void PublishState(bool active)
         {
             stateDirty = false;
             Wire.Publish(new SharedState
@@ -676,21 +538,7 @@ namespace Dodgeball
         private void Announce(GameEvent happening, string chat = null)
         {
             Wire.Publish(happening);
-            if (chat == null) return;
-            Log.Info(chat);
-            var clients = Wire.WithoutMod();
-            if (clients.Length > 0) ChatManager.Server_SendChatMessage(chat, Colors.Game, clients);
+            if (chat != null) Tell(Wire.WithoutMod(), chat);
         }
-
-        private void Broadcast(string text)
-        {
-            Log.Info(text);
-            ChatManager.Server_BroadcastChatMessage(text, Colors.Game);
-        }
-
-        private static ulong Id(Player player) => player ? player.NetworkObjectId : 0;
-        private static string TeamName(PlayerTeam team) => PlayerUtils.WrapInTeamColor(team.ToString(), team);
-        private string Score(PlayerTeam team) =>
-            PlayerUtils.WrapInTeamColor((team == PlayerTeam.Blue ? GameManager.BlueScore : GameManager.RedScore).ToString(), team);
     }
 }

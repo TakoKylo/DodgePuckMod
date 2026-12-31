@@ -95,6 +95,7 @@ float4 FragBall(OnBall i) : SV_Target
 
 // ---- what it keeps from the floor: exactly what a ball hides of the light from all around ----
 
+float4 _Tone;
 struct Spot { float4 clip : SV_POSITION; float2 off : TEXCOORD0; nointerpolation float2 ball : TEXCOORD1; };
 
 #define REACH 3.2       // in sizes of the ball
@@ -118,8 +119,7 @@ float4 FragSpot(Spot i) : SV_Target
     float hides = size * size * high * pow(away + high * high, -1.5);
     float edge = saturate(1 - sqrt(away) / (REACH * size));
     hides *= smoothstep(0, 0.35, edge);
-    // The ball gives back a little of its red
-    return float4(1 - hides * float3(0.76, 0.95, 0.96), 1);
+    return float4(1 - hides * _Tone.rgb, 1);
 }
 
 // ---- its shadow, and depth for effects that ask for it ----

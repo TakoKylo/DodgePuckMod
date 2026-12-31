@@ -27,6 +27,7 @@ namespace Dodgeball
             if (!TurnOffOthers()) return;
             GameModes.PutBack();
             Wire.ListenAgain();
+            VolleyWire.ListenAgain();
         }
 
         /// <summary>Not the newer ones, those do the same to this one. Of two of the same version the last to start stays.</summary>

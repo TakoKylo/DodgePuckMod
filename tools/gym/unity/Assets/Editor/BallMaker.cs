@@ -24,8 +24,8 @@ public static class BallMaker
         PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64, new[] { GraphicsDeviceType.Direct3D11, GraphicsDeviceType.Direct3D12, GraphicsDeviceType.Vulkan });
         Directory.CreateDirectory(Made);
 
-        var skin = Cube("skin", 512, GraphicsFormat.R8G8B8A8_SRGB);
-        var relief = Cube("relief", 1024, GraphicsFormat.R8G8B8A8_UNorm);
+        var skin = Cube(Out, "ball", "skin", 512, GraphicsFormat.R8G8B8A8_SRGB, best);
+        var relief = Cube(Out, "ball", "relief", 1024, GraphicsFormat.R8G8B8A8_UNorm, best);
         Debug.Log($"GYM ball's maps after {watch.Elapsed.TotalSeconds:0.0} s: {skin.format} {skin.isDataSRGB}, {relief.format} {relief.isDataSRGB}");
 
         const string ink = Home + "Textures/ball_ink.png";
@@ -81,10 +81,10 @@ public static class BallMaker
     }
 
     /// <summary>With the smaller sizes as the builder made them: the skin's know how rough the ribs look from afar.</summary>
-    static Cubemap Cube(string name, int size, GraphicsFormat format)
+    internal static Cubemap Cube(string from, string ball, string name, int size, GraphicsFormat format, bool best)
     {
-        var bytes = File.ReadAllBytes(Out + name + ".bin");
-        var cube = new Cubemap(size, format, TextureCreationFlags.MipChain) { name = "ball " + name };
+        var bytes = File.ReadAllBytes(from + name + ".bin");
+        var cube = new Cubemap(size, format, TextureCreationFlags.MipChain) { name = ball + " " + name };
         int at = 0;
         for (int mip = 0, n = size; n > 0; mip++, n /= 2)
             for (int face = 0; face < 6; face++, at += n * n * 4) cube.SetPixelData(bytes, mip, (CubemapFace)face, at);
@@ -93,7 +93,7 @@ public static class BallMaker
         EditorUtility.CompressCubemapTexture(cube, TextureFormat.BC7, best ? TextureCompressionQuality.Best : TextureCompressionQuality.Fast);
         cube.filterMode = FilterMode.Trilinear; cube.anisoLevel = 6;
         cube.Apply(false, true);
-        return Keep(cube, "ball_" + name + ".asset");
+        return Keep(cube, ball + "_" + name + ".asset");
     }
 
     /// <summary>Flat, of radius 1. Its bounds are a ball's, a little larger: the shader lays it on the floor below.</summary>

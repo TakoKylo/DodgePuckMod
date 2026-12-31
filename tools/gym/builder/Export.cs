@@ -63,6 +63,21 @@ static class Export
         foreach (var (zone, map) in maps) Console.WriteLine($"  {zone}: light {map.Width} x {map.Height}, {model.Parts.Values.Where(p => p.Zone == zone).Sum(p => p.Indices.Count / 3)} triangles");
     }
 
+    /// <summary>Only some things, to be put into a hall that is there already: with its materials, and in its light map they only use the white spot.</summary>
+    public static void Set(Model model, string to, int width, int height, Func<string, bool> which)
+    {
+        if (Directory.Exists(to)) foreach (var old in Directory.EnumerateFiles(to, "*.mesh")) File.Delete(old);
+        Directory.CreateDirectory(to); var parts = new List<object>(); long bytes = 0;
+        foreach (var same in model.Parts.Values.Where(p => p.Indices.Count > 0 && p.Own != null && which(p.Own)).GroupBy(p => (own: p.Own, mat: Stuff(p) < 0 ? p.Mat.ToString() : "Things")))
+        {
+            var (own, mat) = same.Key; var pivot = model.Pivots.TryGetValue(own, out var at) ? at : Vector3.Zero; if (same.Any(p => p.ChartOf.Any(c => c >= 0))) throw new InvalidOperationException($"{own}-{mat} lies in the light map");
+            var pieces = same.Select(p => { var (vertices, indices) = Weld(model, p, width, height); if (Repeats(p.Mat)) Closer(vertices, indices); return new Piece(vertices, indices, Math.Max(0, Stuff(p)) / 127f, Fine(p.Mat)); }).ToArray();
+            string name = own + "-" + mat; var made = Mesh(pieces, pivot); File.WriteAllBytes(Path.Combine(to, name + ".mesh"), made); bytes += made.Length; int triangles = pieces.Sum(p => p.Indices.Count) / 3;
+            parts.Add(new { name, zone = nameof(Zone.Hall), mat, own, corners = pieces.Sum(p => p.Vertices.Count), triangles, pivot = V(pivot) }); Console.WriteLine($"  {name}: {triangles} triangles");
+        }
+        File.WriteAllText(Path.Combine(to, "set.json"), JsonSerializer.Serialize(new { parts }, new JsonSerializerOptions { WriteIndented = true })); Console.WriteLine($"{parts.Count} meshes, {bytes / 1e6:0.0} MB");
+    }
+
     static readonly string[] Sides = ["east", "west", "north", "south"];
     static string Side(Vector3 at) => MathF.Abs(at.X) / Hall.HX > MathF.Abs(at.Z) / Hall.HZ ? at.X > 0f ? "east" : "west" : at.Z > 0f ? "north" : "south";
 

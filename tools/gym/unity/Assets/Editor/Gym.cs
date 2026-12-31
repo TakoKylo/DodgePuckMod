@@ -84,13 +84,7 @@ public static class Gym
         }
         // (The outside: parts for each side of the hall. The mod leaves out for whoever is inside what can't be seen from there: "Shell", and "Low" for whoever is lower than the windows. See Export.cs)
         // What stands around is there twice: in full for whoever comes close, and rough for everybody else. The mod sets from how far on, for the game's graphics settings
-        int groups = 0; float fineAll = 0f, roughAll = 0f;
-        foreach (var (name, near) in own.Where(o => o.Key.StartsWith("Near ")).Select(o => (o.Key, o.Value)).ToArray())
-        {
-            string plain = name.Substring(5); own.TryGetValue("Far " + plain, out var far); var both = Child(near.parent, Safe(plain), near.localPosition); near.SetParent(both, true); if (far) far.SetParent(both, true); near.name = "Near"; if (far) far.name = "Far";
-            var group = both.gameObject.AddComponent<LODGroup>(); Renderer[] fine = near.GetComponentsInChildren<Renderer>(), rough = far ? far.GetComponentsInChildren<Renderer>() : Array.Empty<Renderer>(); group.SetLODs(new[] { new LOD(0.5f, fine), new LOD(0f, rough) }); group.RecalculateBounds(); group.SetLODs(new[] { new LOD(Mathf.Clamp(group.size / (group.size + 32f), 0.01f, 0.95f), fine), new LOD(0f, rough) });
-            float K(Renderer[] of) => of.Sum(p => p.GetComponent<MeshFilter>().sharedMesh.GetIndexCount(0)) / 3000f; groups++; fineAll += K(fine); roughAll += K(rough); Debug.Log($"GYM Near {plain}: {group.size:0.0} m, {fine.Length} pieces, {K(fine):0.0}k, from afar {rough.Length} pieces, {K(rough):0.0}k");
-        }
+        var (groups, fineAll, roughAll) = Levels(own);
         PrefabUtility.SaveAsPrefabAsset(root, Made + "Gym.prefab");
         UnityEngine.Object.DestroyImmediate(root);
         AssetDatabase.SaveAssets();
@@ -114,8 +108,21 @@ public static class Gym
         if (!bundle || broken) EditorApplication.Exit(1);
     }
 
+    /// <summary>Puts "Near x" and "Far x" together, so that the game draws one or the other. How many there are, and their thousands of triangles.</summary>
+    internal static (int groups, float fine, float rough) Levels(Dictionary<string, Transform> own)
+    {
+        int groups = 0; float fineAll = 0f, roughAll = 0f;
+        foreach (var (name, near) in own.Where(o => o.Key.StartsWith("Near ")).Select(o => (o.Key, o.Value)).ToArray())
+        {
+            string plain = name.Substring(5); own.TryGetValue("Far " + plain, out var far); var both = Child(near.parent, Safe(plain), near.localPosition); near.SetParent(both, true); if (far) far.SetParent(both, true); near.name = "Near"; if (far) far.name = "Far";
+            var group = both.gameObject.AddComponent<LODGroup>(); Renderer[] fine = near.GetComponentsInChildren<Renderer>(), rough = far ? far.GetComponentsInChildren<Renderer>() : Array.Empty<Renderer>(); group.SetLODs(new[] { new LOD(0.5f, fine), new LOD(0f, rough) }); group.RecalculateBounds(); group.SetLODs(new[] { new LOD(Mathf.Clamp(group.size / (group.size + 32f), 0.01f, 0.95f), fine), new LOD(0f, rough) });
+            float K(Renderer[] of) => of.Sum(p => p.GetComponent<MeshFilter>().sharedMesh.GetIndexCount(0)) / 3000f; groups++; fineAll += K(fine); roughAll += K(rough); Debug.Log($"GYM Near {plain}: {group.size:0.0} m, {fine.Length} pieces, {K(fine):0.0}k, from afar {rough.Length} pieces, {K(rough):0.0}k");
+        }
+        return (groups, fineAll, roughAll);
+    }
+
     /// <summary>If the shaders are all right. What is wrong with them goes to the log.</summary>
-    static bool Shaders()
+    internal static bool Shaders()
     {
         bool fine = true;
         foreach (var path in Directory.GetFiles(Home, "*.shader"))
@@ -128,14 +135,14 @@ public static class Gym
 
     /// <summary>Competitive Adjustments takes everything with "glass" in its name for the rink's, and can make that higher.</summary>
     static string Safe(string name) => name.Replace("Glass", "Pane").Replace("glass", "pane");
-    static string Named(string mat) => mat == "Clear" ? "Panes" : mat;
+    internal static string Named(string mat) => mat == "Clear" ? "Panes" : mat;
 
-    static Transform Child(Transform under, string name, Vector3 at)
+    internal static Transform Child(Transform under, string name, Vector3 at)
     {
         var made = new GameObject(Safe(name)).transform; made.SetParent(under, false); made.localPosition = at; return made;
     }
 
-    static MeshRenderer Piece(Transform under, string name, Mesh mesh, Material material)
+    internal static MeshRenderer Piece(Transform under, string name, Mesh mesh, Material material)
     {
         var piece = Child(under, name, Vector3.zero).gameObject;
         piece.AddComponent<MeshFilter>().sharedMesh = mesh;
@@ -205,7 +212,7 @@ public static class Gym
     static Texture Picture(string name) => AssetDatabase.LoadAssetAtPath<Texture>(Home + "Textures/" + name + ".png") ?? throw new Exception("no picture " + name);
 
     static T Fresh<T>(T thing, string file) where T : UnityEngine.Object { if (AssetDatabase.LoadMainAssetAtPath(Made + file)) AssetDatabase.DeleteAsset(Made + file); return thing; }
-    static T Keep<T>(T thing, string file) where T : UnityEngine.Object { AssetDatabase.CreateAsset(Fresh(thing, file), Made + file); return thing; }
+    internal static T Keep<T>(T thing, string file) where T : UnityEngine.Object { AssetDatabase.CreateAsset(Fresh(thing, file), Made + file); return thing; }
 
     static Texture2D Raw(string name, Zone zone, TextureFormat format, TextureFormat packed)
     {
@@ -289,10 +296,18 @@ public static class Gym
         new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float16, 4, 3),
     };
 
-    /// <summary>The corners lie in four columns, as the builder wrote them, and only the graphics card gets them.</summary>
     static Mesh Mesh(string name)
     {
-        var bytes = File.ReadAllBytes(Out + "hall/" + name + ".mesh");
+        var (mesh, bytes) = Shape(Out + "hall/", name);
+        int least = 0; for (int i = 1; i < shapes.Count; i++) if (shapes[i].bytes < shapes[least].bytes) least = i;
+        var file = shapes[least].file; if (file) AssetDatabase.AddObjectToAsset(mesh, file); else file = Keep(mesh, $"shapes-{least + 1}.asset");
+        shapes[least] = (file, shapes[least].bytes + bytes); return mesh;
+    }
+
+    /// <summary>The corners lie in four columns, as the builder wrote them, and only the graphics card gets them.</summary>
+    internal static (Mesh mesh, long bytes) Shape(string from, string name)
+    {
+        var bytes = File.ReadAllBytes(from + name + ".mesh");
         int corners = BitConverter.ToInt32(bytes, 0), indices = BitConverter.ToInt32(bytes, 4); bool exact = BitConverter.ToInt32(bytes, 8) != 0;
         var mesh = new Mesh { name = Safe(name) };
         mesh.SetVertexBufferParams(corners, Layout(exact));
@@ -309,8 +324,6 @@ public static class Gym
         // The sky goes along with whoever looks, and flakes fall and drift
         if (name.EndsWith("-Sky")) mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 4000f); if (name.EndsWith("-Flake")) { var b = mesh.bounds; b.Expand(new Vector3(2f, 4f, 24f)); mesh.bounds = b; }
         mesh.UploadMeshData(false); var settings = new SerializedObject(mesh); settings.FindProperty("m_IsReadable").boolValue = false; settings.ApplyModifiedPropertiesWithoutUndo();
-        int least = 0; for (int i = 1; i < shapes.Count; i++) if (shapes[i].bytes < shapes[least].bytes) least = i;
-        var file = shapes[least].file; if (file) AssetDatabase.AddObjectToAsset(mesh, file); else file = Keep(mesh, $"shapes-{least + 1}.asset");
-        shapes[least] = (file, shapes[least].bytes + bytes.Length); return mesh;
+        return (mesh, bytes.Length);
     }
 }

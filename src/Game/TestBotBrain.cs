@@ -8,11 +8,10 @@ namespace Dodgeball
     /// throws them at whoever is standing, or at the goal when a teammate is out. The throw itself is
     /// made up: the ball just leaves its stick, because the game's bots can't aim a shot.
     /// </summary>
-    internal sealed class TestBotBrain : BotBrain
+    internal sealed class TestBotBrain : GymBot
     {
         private const float Reach = 2.4f;
         private const float KeepOff = 2f;       // how close to a line it wants to be
-        private const float Braking = 3.5f;     // m/s²
         private const float LookEvery = 0.4f;
         private const float Hardest = 29f;      // m/s, the game allows 30
 
@@ -66,7 +65,7 @@ namespace Dodgeball
             var safe = Inside(at, side);
             if ((at - safe).magnitude > 0.4f) goal = safe;
             var velocity = Vector3.ProjectOnPlane(body.Rigidbody.linearVelocity, Vector3.up);
-            float glide = velocity.sqrMagnitude / (2f * Braking);   // how far it goes on from here with the brakes on
+            float glide = Glide(velocity);
             var stop = at + velocity.normalized * glide;
             var toGoal = Vector3.ProjectOnPlane(goal - at, Vector3.up);
             bool leaving = (stop - Inside(stop, side)).sqrMagnitude > (at - Inside(at, side)).sqrMagnitude + 0.01f;
@@ -77,25 +76,6 @@ namespace Dodgeball
             }
             else Skate(driver, body, toGoal);
             driver.AimStickAt(ball, ball ? toBall : enemy - at, ball ? toBall.magnitude : 99f);
-        }
-
-        private static void Brake(Player me, PlayerBody body) =>
-            me.PlayerInput.StopInput.ServerValue = Vector3.ProjectOnPlane(body.Rigidbody.linearVelocity, Vector3.up).sqrMagnitude > 0.04f;
-
-        /// <summary>Forwards, or backwards when it is behind: a turn on the way would take it over a line.</summary>
-        private static void Skate(BotInputDriver driver, PlayerBody body, Vector3 way)
-        {
-            float ahead = Vector3.Angle(body.transform.forward, way);
-            if (ahead < 60f) driver.MoveToward(body.transform.position + way, false);
-            else if (ahead < 120f) driver.HoldFacing(body.transform.position + way);
-            else
-            {
-                var input = driver.Player.PlayerInput;
-                float turn = Vector3.SignedAngle(body.transform.forward, -way, Vector3.up);
-                input.MoveInput.ServerValue = new Vector2(Mathf.Clamp(turn / 45f, -1f, 1f), -1f);
-                input.SprintInput.ServerValue = false;
-                input.StopInput.ServerValue = false;
-            }
         }
 
         /// <summary>The nearest point that is safely within the lines.</summary>

@@ -25,6 +25,9 @@ namespace Dodgeball
         /// <summary>A way in the world, as it is on the court. Longer or shorter there, if the arena is another size.</summary>
         public static Vector3 WayOnCourt(Vector3 way) => level ? level.InverseTransformVector(way) : way;
 
+        /// <summary>And the other way around.</summary>
+        public static Vector3 WayInWorld(Vector3 way) => level ? level.TransformVector(way) : way;
+
         /// <summary>That place on the floor, in the world.</summary>
         public static Vector3 OnFloor(float x, float z)
         {

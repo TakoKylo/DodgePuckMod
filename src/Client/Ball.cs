@@ -9,7 +9,8 @@ namespace Dodgeball
     /// <summary>
     /// What a ball looks like: ribbed red rubber with a print, a valve and the marks of a few school years. It
     /// comes ready made in ball\ball.bundle, from the same programs as the gym (dodgeball-tools\gym, "ball"),
-    /// with a shader that knows the gym's light. Without that file the balls are plainer ones.
+    /// with a shader that knows the gym's light. Without that file the balls are plainer ones. A volleyball is the
+    /// same with another skin, which comes with that court (<see cref="VolleyView"/>).
     /// </summary>
     internal static class Ball
     {
@@ -20,6 +21,7 @@ namespace Dodgeball
 
         private static AssetBundle bundle;
         private static GameObject prefab;
+        private static Material skin, spot;     // a dodgeball's
         private static Mesh plain;
         private static float plainRadius;
         private static bool opened;
@@ -34,12 +36,32 @@ namespace Dodgeball
             ball.name = "Dodgeball";
             ball.layer = layer;
             ball.transform.localScale = Vector3.one * radius;
-            var own = new MaterialPropertyBlock();
-            own.SetFloat(Word, number % Words);
-            own.SetFloat(Age, number * 0.382f % 1f);
-            own.SetFloat(BackLine, Wire.State.Court.BackLine);
-            ball.GetComponent<MeshRenderer>().SetPropertyBlock(own);
+            Paint(ball, number);
             return ball;
+        }
+
+        /// <summary>
+        /// Gives it the skin of the game that is on. That of a volleyball can still be on its way from its file when the
+        /// first ball is there, so this comes again.
+        /// </summary>
+        public static void Paint(GameObject ball, ulong number)
+        {
+            if (!prefab) return;
+            var volley = VolleyView.Ball;
+            bool isVolley = Playing.Volleyball && volley.skin;
+            foreach (var part in ball.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (part.gameObject != ball) part.sharedMaterial = isVolley ? volley.spot : spot;
+                else
+                {
+                    part.sharedMaterial = isVolley ? volley.skin : skin;
+                    var own = new MaterialPropertyBlock();
+                    own.SetFloat(Word, number % Words);
+                    own.SetFloat(Age, isVolley ? 0.5f : number * 0.382f % 1f);
+                    own.SetFloat(BackLine, isVolley ? 0f : Wire.State.Court.BackLine);
+                    part.SetPropertyBlock(own);
+                }
+            }
         }
 
         private static void Open()
@@ -47,7 +69,14 @@ namespace Dodgeball
             opened = true;
             bundle = Bundle.Open("ball", "ball.bundle");
             if (bundle) prefab = bundle.LoadAllAssets<GameObject>().FirstOrDefault();
-            if (!prefab || prefab.GetComponentsInChildren<MeshRenderer>(true).All(part => part.sharedMaterial.shader.isSupported)) return;
+            if (!prefab) return;
+            var parts = prefab.GetComponentsInChildren<MeshRenderer>(true);
+            if (parts.All(part => part.sharedMaterial.shader.isSupported))
+            {
+                skin = parts.First(part => part.gameObject == prefab).sharedMaterial;
+                spot = parts.FirstOrDefault(part => part.gameObject != prefab)?.sharedMaterial;
+                return;
+            }
             Log.Warn("the graphics card can't draw the ball, using a plain one");
             prefab = null;
         }
@@ -113,6 +142,7 @@ namespace Dodgeball
             plain = null;
             bundle = null;
             prefab = null;
+            skin = spot = null;
             opened = false;
         }
     }

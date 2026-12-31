@@ -13,7 +13,7 @@ namespace Dodgeball
     /// made in the folder gym: modelled around what stays of the arena (lamps, crowd, speakers, scoreboards, goals), with
     /// the light of those lamps worked out beforehand. The lines are painted by the floor's shader, where the server has
     /// them. It is made by the programs in tools\gym. The wood is from the ice skin the first dodgeball servers used,
-    /// "Ponce's Dodgeball Court".
+    /// "Ponce's Dodgeball Court". For volleyball it stays up, and <see cref="VolleyView"/> puts that court in it.
     /// </summary>
     internal static class Gym
     {
@@ -31,16 +31,20 @@ namespace Dodgeball
 
         private static readonly List<(Transform hand, Func<DateTime, float> turned)> hands = new List<(Transform, Func<DateTime, float>)>();
         private static readonly int Shrink = Shader.PropertyToID("_DodgeballShrink"), Shift = Shader.PropertyToID("_DodgeballShift");
-        private static readonly HashSet<Object> loaded = new HashSet<Object>();
+        private static readonly Unpacked loaded = new Unpacked();
         private static AssetBundleCreateRequest[] opened;
         private static AssetBundleRequest reading;
         private static bool wanted, loading;
         private static GameObject prefab, gym;
         private static Material floor;
+        private static Renderer ground;         // what has that material
         private static Renderer[] shell = Array.Empty<Renderer>(), low = Array.Empty<Renderer>();
         private static bool shellOff, lowOff;
         private static (float bias, float near) detailFor;
         private static int second;
+
+        /// <summary>It is there and can be seen.</summary>
+        public static bool IsUp => gym;
 
         /// <summary>Gets it from its files, in the background, over some frames. If something is wrong with them, that is in the log.</summary>
         public static IEnumerator Load()
@@ -60,28 +64,13 @@ namespace Dodgeball
             {
                 reading = opened[0].assetBundle.LoadAllAssetsAsync<GameObject>();
                 yield return reading;
-                Keep(reading.allAssets.OfType<GameObject>().FirstOrDefault());
+                prefab = reading.allAssets.OfType<GameObject>().FirstOrDefault();
+                if (prefab) loaded.Add(prefab);
                 reading = null;
             }
             else Log.Warn("the game could not open " + paths[closed]);
-            Close(false);   // left open, the files would take as much memory again as what came out of them
+            Close(false);
             if (!wanted) TakeDown();
-        }
-
-        /// <summary>Notes everything the gym is made of, to free it later.</summary>
-        private static void Keep(GameObject made)
-        {
-            if (!made) return;
-            prefab = made;
-            loaded.Add(prefab);
-            foreach (var part in prefab.GetComponentsInChildren<MeshRenderer>(true))
-            {
-                loaded.Add(part.GetComponent<MeshFilter>().sharedMesh);
-                var material = part.sharedMaterial;
-                if (!loaded.Add(material)) continue;
-                loaded.Add(material.shader);
-                foreach (int picture in material.GetTexturePropertyNameIDs()) loaded.Add(material.GetTexture(picture));
-            }
         }
 
         private static void Close(bool everything)
@@ -93,7 +82,7 @@ namespace Dodgeball
         }
 
         /// <summary>Puts it up, once it is loaded. False if that can't be done: a file is missing, or the graphics card can't draw it.</summary>
-        public static bool PutUp(Transform parent, Court court)
+        public static bool PutUp(Transform parent)
         {
             if (!prefab) return false;
             if (prefab.GetComponentsInChildren<MeshRenderer>(true).Any(part => !part.sharedMaterial.shader.isSupported))
@@ -105,8 +94,8 @@ namespace Dodgeball
 
             gym = Object.Instantiate(prefab, parent, false);
             var parts = gym.GetComponentsInChildren<MeshRenderer>(true);
-            floor = parts.First(part => part.name == "Floor").sharedMaterial;
-            Paint(court);
+            ground = parts.First(part => part.name == "Floor");
+            floor = ground.sharedMaterial;
             Ball.Reflect(floor.GetTexture("_Mirror"));
 
             // The clocks on the walls, and the one on the school's tower
@@ -150,6 +139,33 @@ namespace Dodgeball
             floor.SetFloat("_DottedLine", court.DottedLine);
         }
 
+        /// <summary>
+        /// Has the floor look like another one, made of the same boards in the same light, or like itself again with null.
+        /// </summary>
+        public static void Cover(Material other)
+        {
+            if (!ground || ground.sharedMaterial == (other ? other : floor)) return;
+            ground.sharedMaterial = other ? other : floor;
+            if (!other) return;
+            foreach (int picture in floor.GetTexturePropertyNameIDs())
+                if (other.HasTexture(picture)) other.SetTexture(picture, floor.GetTexture(picture));
+        }
+
+        /// <summary>
+        /// Takes something in that has been put up in the hall and is made of the same things: its pieces without a
+        /// material get that of the gym's pieces with their name.
+        /// </summary>
+        public static void Furnish(GameObject more)
+        {
+            var own = prefab.GetComponentsInChildren<MeshRenderer>(true).GroupBy(part => part.name).ToDictionary(same => same.Key, same => same.First().sharedMaterial);
+            foreach (var part in more.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (!part.sharedMaterial && own.TryGetValue(part.name, out var material)) part.sharedMaterial = material;
+                StandClear(part);
+            }
+            detailFor = default;
+        }
+
         /// <summary>Frees the memory. What was put up has to be gone already. What is still being loaded goes once it is there.</summary>
         public static void TakeDown()
         {
@@ -161,9 +177,8 @@ namespace Dodgeball
             shellOff = lowOff = false;
             prefab = gym = null;
             floor = null;
-            foreach (var thing in loaded)
-                if (thing) Object.DestroyImmediate(thing, true);
-            loaded.Clear();
+            ground = null;
+            loaded.Free();
         }
 
         /// <summary>For when the mod goes, and nobody is left to wait for what is still being loaded.</summary>
@@ -199,7 +214,7 @@ namespace Dodgeball
             float near = bias < 0.5f ? 9f : bias < 1f ? 16f : Mathf.Clamp(Screen.height / 60f, 16f, 24f);
             if (detailFor == (bias, near)) return;
             detailFor = (bias, near);
-            foreach (var group in gym.GetComponentsInChildren<LODGroup>(true))
+            foreach (var group in gym.transform.parent.GetComponentsInChildren<LODGroup>(true))
             {
                 var levels = group.GetLODs();
                 if (levels.Length < 2) continue;
