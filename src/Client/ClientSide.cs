@@ -31,6 +31,7 @@ namespace Dodgeball
             Runner.Ticked += CourtMap.Tick;
             Runner.Ticked += Hud.Tick;
             Runner.Ticked += Sounds.Tick;
+            Runner.LateTicked += CourtMap.LateTick;
             Runner.LateTicked += TeamCamera.Tick;
             Runner.LateTicked += ClockWords.Tick;
             level = Object.FindAnyObjectByType<Level>();

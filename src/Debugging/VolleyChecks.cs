@@ -175,7 +175,7 @@ namespace Dodgeball
                 // Beside the ball, looking at the net.
                 int half = Court.Side(player.Team), hand = random.Next(2) * 2 - 1;
                 var ball = Arena.ToCourt(mode.InPlay.transform.position);
-                float aside = Any(0.9f, 1.5f), behind = Any(0.2f, 0.9f);
+                float aside = how == 3 ? Any(0f, 0.5f) : Any(0.9f, 1.5f), behind = how == 3 ? Any(-0.3f, 0.5f) : Any(0.2f, 0.9f);
                 body.Rigidbody.position = Arena.ToWorld(new Vector3(ball.x + hand * aside, 0f, ball.z + half * behind));
                 body.Rigidbody.linearVelocity = Vector3.zero;
                 body.Rigidbody.rotation = Quaternion.LookRotation(Arena.WayInWorld(new Vector3(0f, 0f, -half)));

@@ -55,6 +55,7 @@ namespace Dodgeball
         private int touches, rally;
         private Player last, before;
         private int serveHits;          // how often the ball was hit to serve it: once, or twice to pop it up first
+        private bool tapped;            // it was only popped up so far
         private float onSide;           // which side of the net the ball is on
         private Course course;          // what it has met since the last touch
         private double servedAt;

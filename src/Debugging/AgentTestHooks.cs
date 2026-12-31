@@ -55,7 +55,7 @@ namespace Dodgeball
             ["put"] = "x y z vx vy vz: the volleyball in play is there now and flies like that",
             ["fly"] = "x y z vx vy vz [seconds]: follows a volleyball from there, and says where it was planned to be",
             ["balls"] = "seconds [seed, how]: the player plays volleyballs that come down in front of them with their real stick (how: 1 waits on the floor, 2 holds it under the ball, 3 swings)",
-            ["serves"] = "seconds [seed, how]: everybody serves with their real stick, when it is their turn (how: 1 from the floor, 2 popped up first)",
+            ["serves"] = "seconds [seed, how]: everybody serves with their real stick, when it is their turn (how: 1 from the floor, 2 popped up first, 3 from right on top of it)",
             ["contacts"] = "[stop]: from now on says of every step in which a stick has a volleyball how it came, how the physics sent it off and how it left",
             ["misses"] = "from now on says of every volleyball that comes down how far everybody was from it",
             ["run"] = "angle [1 to sprint]: how far the player gets that way from standing still, every half second",

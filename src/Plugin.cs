@@ -31,7 +31,8 @@ namespace Dodgeball
                 Runner.Ticked += Wire.Tick;
                 Runner.Ticked += VolleyWire.Tick;
                 Runner.Ticked += People.Tick;
-                if (!ApplicationManager.IsDedicatedGameServer) ClientSide.Start();
+                if (ApplicationManager.IsDedicatedGameServer) Runner.Ticked += Stalls.Tick;
+                else ClientSide.Start();
                 GameModes.Register(DodgeballGameMode.ModeName, new DodgeballGameMode());
                 GameModes.Register(VolleyballGameMode.ModeName, new VolleyballGameMode());
                 Log.Info("enabled, version " + Version);

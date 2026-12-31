@@ -85,11 +85,12 @@ namespace Dodgeball
             if (free) sent.Go(mode.Field, deltaTime);
             if (free && contacts.Count == 0) Path = sent;
             if (contacts.Count > 1) contacts.Sort((a, b) => a.Thing == b.Thing ? a.When.CompareTo(b.When) : a.Thing.CompareTo(b.Thing));
-            bool saved = false, onFloor = false, blocked = false;
+            // Whoever serves may stand or lie on it. It gets away from there all the same.
+            bool saved = false, onFloor = false, blocked = false, served = mode.GetsServed(this);
             foreach (var contact in contacts)
                 if (contact.Thing == Thing.Floor) onFloor = true;
-                else if (contact.Thing != Thing.Stick) blocked = true;
-            if (blocked || onFloor && !GoesUp) free = false;
+                else if (contact.Thing != Thing.Stick && !(served && contact.Thing == Thing.Body)) blocked = true;
+            if (blocked || onFloor && !GoesUp && !served) free = false;
             bool alone = !blocked && (!onFloor || free);
             foreach (var contact in contacts)
                 switch (contact.Thing)
@@ -100,7 +101,8 @@ namespace Dodgeball
                         Watched?.Invoke(this, contact.Player, raw, contact.Push, contact.Swing);
                         break;
                     case Thing.Body:
-                        mode.OffBody(this, contact.Player);
+                        if (served) PassThrough(!blocked);
+                        else mode.OffBody(this, contact.Player);
                         break;
                     case Thing.Wall:
                         if (!walls.TryGetValue(contact.Wall, out double at) || Time.fixedTimeAsDouble - at > OneKnock) mode.OffWall(this, contact.Wall);
@@ -111,7 +113,7 @@ namespace Dodgeball
                         netAt = Time.fixedTimeAsDouble;
                         break;
                     case Thing.Floor:
-                        if (GoesUp) PassThrough(true);
+                        if (GoesUp || served && free) PassThrough(true);
                         else if (!saved) mode.Landed(this);
                         break;
                 }

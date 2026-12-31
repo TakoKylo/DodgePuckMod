@@ -19,11 +19,17 @@ namespace Dodgeball
         // held there (it gives way under the ball), from the second on it is swung.
         private const float Held = 3f, Swung = 8f;
 
-        // Whoever serves can pop the ball up first and then hit it.
+        // Whoever serves can tap the ball up first and then hit it. A stick that is swung less than this, from 0 to 1, taps it.
+        // Anything harder is the serve, and there is only one.
         private const int ServeHits = 2;
+        private const float Tap = 0.4f;
 
-        // A ball that is popped up for that goes up at least like with a stick that is swung this much, from 0 to 1.
-        private const float Toss = 0.6f;
+        // A ball that is tapped up goes at least as high as with a stick that is swung this much, and not faster along the
+        // floor than this, in m/s: it stays close.
+        private const float Toss = 0.6f, TossSpeed = 2.5f;
+
+        // For this many seconds a ball that is served can't be pressed onto the floor by whoever is on top of it.
+        private const double GetsAway = 0.25;
 
         // It has the whole half to go, so of a stick that is swung a serve gets all of the push, and goes this much higher
         // than a pass, in metres. Of one that is only held there it gets little, and stays close.
@@ -77,6 +83,7 @@ namespace Dodgeball
             Count(by);
             course.Serve = true;
             serveHits = 1;
+            tapped = true;
             Log.Info($"{by.Username} serves");
         }
 
@@ -104,6 +111,11 @@ namespace Dodgeball
 
         private bool Counts(VolleyBall which) => which.Puck == ball && GameManager.Phase == GamePhase.Play;
 
+        /// <summary>It waits for the serve, or has been hit for that a moment ago.</summary>
+        internal bool GetsServed(VolleyBall which) => Counts(which) && (waits || course.Serve && serveHits == 1 && Time.timeAsDouble - servedAt < GetsAway);
+
+        private bool CanHitAgain => tapped && serveHits < ServeHits;
+
         /// <summary>Whether this player's stick can do anything to the ball where that is now.</summary>
         internal bool Reaches(VolleyBall which, Player player)
         {
@@ -114,7 +126,7 @@ namespace Dodgeball
             if (waits) return player.Team == serves;
             // A serve is over the net before anybody else of the team that serves can have it.
             if (!course.Serve || player.Team != course.By) return true;
-            return player == last && (which.IsOn(player) || serveHits < ServeHits && at.z * Court.Side(player.Team) > 0f);
+            return player == last && (which.IsOn(player) || CanHitAgain && at.z * Court.Side(player.Team) > 0f);
         }
 
         /// <summary>A stick has the ball, and pushes it that way. False if the rally is over with that.</summary>
@@ -132,14 +144,19 @@ namespace Dodgeball
             float swung = Mathf.InverseLerp(Held, Swung, swing.magnitude);
             // The ball that waits is so low that most sticks get to it from above. It goes up all the same.
             float power = serve ? Mathf.Lerp(HeldPower, 1f, swung) : Config.passPower, lift = Config.lift + (serve ? ServeHigher : 0f);
-            if (serve && serveHits == 1) (swung, push.y) = (Mathf.Max(swung, Toss), 1f);
+            if (serve && serveHits == 1)
+            {
+                // The hardest that a swing has it is what counts.
+                tapped &= swung < Tap;
+                (swung, push.y) = (Mathf.Max(swung, Toss), 1f);
+            }
             else if (serve && !which.Low && push.y > -0.5f) path.Speed.y = Mathf.Max(path.Speed.y, swung * Mathf.Lerp(Rises, RisesHard, Mathf.InverseLerp(Slow, Hard, new Vector2(path.Speed.x, path.Speed.z).magnitude)));
-            path.Speed = Sent(path.At, path.Speed, push, half, which.Low, power, Mathf.Lerp(Config.heldLift, lift, swung), swung, serve ? Config.serveSpeed : Config.passSpeed);
+            path.Speed = Sent(path.At, path.Speed, push, half, which.Low, power, Mathf.Lerp(Config.heldLift, lift, swung), swung, !serve ? Config.passSpeed : tapped && serveHits == 1 ? TossSpeed : Config.serveSpeed);
             which.Path = path;
             return true;
         }
 
-        /// <summary>Whoever serves has popped the ball up, and hits it now. What it has met until then doesn't matter.</summary>
+        /// <summary>Whoever serves has tapped the ball up, and hits it now. What it has met until then doesn't matter.</summary>
         private bool ServedAgain()
         {
             serveHits++;
@@ -171,10 +188,14 @@ namespace Dodgeball
         /// <summary>A made-up touch, for bots and tests: the ball leaves this player's stick with that speed.</summary>
         internal void Hit(Player player, Vector3 speed)
         {
-            if (!InPlay || !ball.TryGetComponent<VolleyBall>(out var it) || waits && player.Team != serves || course.Serve && player.Team == course.By && (player != last || serveHits >= ServeHits)) return;
+            if (!InPlay || !ball.TryGetComponent<VolleyBall>(out var it) || waits && player.Team != serves || course.Serve && player.Team == course.By && (player != last || !CanHitAgain)) return;
             bool isNew = it.Touch(player);
             it.Lose();
-            if (waits) Served(player);
+            if (waits)
+            {
+                Served(player);
+                tapped = new Vector2(speed.x, speed.z).magnitude <= TossSpeed;
+            }
             else if (isNew && !(course.Serve && player.Team == course.By ? ServedAgain() : Count(player, it.Path.At))) return;
             ball.Rigidbody.linearVelocity = Vector3.ClampMagnitude(speed, Config.smashSpeed);
         }

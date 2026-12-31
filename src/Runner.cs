@@ -41,8 +41,10 @@ namespace Dodgeball
         private void Update()
         {
             // Only what was queued before this frame: an action may queue another.
+            Stalls.Ours.Start();
             for (int left = queued.Count; left > 0; left--) Guard(queued.Dequeue());
             Tell(Ticked);
+            Stalls.Ours.Stop();
         }
 
         private void LateUpdate() => Tell(LateTicked);

@@ -119,7 +119,7 @@ namespace Dodgeball
                 Hud.Fill(winner == PlayerTeam.Blue ? "BLUE WINS" : "RED WINS", Ink(winner), ToneFor(winner), score);
             }
             else if (plays && game.Phase == GamePhase.Play && state.Serves != PlayerTeam.None && state.Server == me.NetworkObjectId)
-                Hud.Fill("YOUR SERVE", Warning, ToastTone.Warning, "The ball is at the back of the court. Hit it over the net, or pop it up first.");
+                Hud.Fill("YOUR SERVE", Warning, ToastTone.Warning, "The ball is at the back of the court. Swing at it to serve, or tap it up first and hit it then.");
             else if (Hud.TellNews(score)) return;
             else if (plays && game.Phase == GamePhase.FaceOff) Hud.Fill("VOLLEYBALL", Color.white, ToastTone.Info, Rules, Walls);
             else Hud.NoCard();

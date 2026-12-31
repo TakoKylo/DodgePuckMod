@@ -32,7 +32,8 @@ namespace Dodgeball
         private static VisualElement host, floor, lines, gone, edge, ring;
         private static VisualElement[] replaced;
 
-        // What it shows now.
+        // What it shows now. The drawing goes by this too: Competitive Adjustments sets the map's own bounds back to the
+        // rink's whenever a server sends its settings, and what is painted in that frame would stay that size.
         private static Area area;
         private static Vector3 corner;
         private static Bounds bounds;
@@ -89,6 +90,12 @@ namespace Dodgeball
             }
             floor.style.opacity = SettingsManager.MinimapBackgroundOpacity;
             FollowWatched();
+        }
+
+        /// <summary>Before the frame is drawn, and before the game places anything in the next one: whoever has set the map back has done so by now.</summary>
+        public static void LateTick()
+        {
+            if (host != null && map && Playing.Now == game) Zoom();
         }
 
         /// <summary>Gives the rink back.</summary>
@@ -170,7 +177,6 @@ namespace Dodgeball
         /// <summary>The way the game places players on it: your own half is at the bottom.</summary>
         public static Vector2 On(Rect rect, Vector3 at)
         {
-            var bounds = map.Bounds;
             float turn = blue ? 1f : -1f;
             return rect.center + new Vector2(-(turn * at.x + bounds.center.x) / bounds.size.x * rect.width, (turn * at.z + bounds.center.z) / bounds.size.z * rect.height);
         }
@@ -180,7 +186,7 @@ namespace Dodgeball
         private static bool CanDraw(MeshGenerationContext context, out Rect rect)
         {
             rect = context.visualElement.contentRect;
-            return map && map.Bounds.size.x > 0f && map.Bounds.size.z > 0f && rect.width > 0f && rect.height > 0f;
+            return map && bounds.size.x > 0f && bounds.size.z > 0f && rect.width > 0f && rect.height > 0f;
         }
 
         private static void DrawFloor(MeshGenerationContext context)

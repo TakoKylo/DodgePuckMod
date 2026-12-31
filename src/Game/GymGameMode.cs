@@ -109,7 +109,10 @@ namespace Dodgeball
 
         private void AfterSimulate(float deltaTime)
         {
-            if (IsInitialized) Step(deltaTime);
+            if (!IsInitialized) return;
+            Stalls.Ours.Start();
+            try { Step(deltaTime); }
+            finally { Stalls.Ours.Stop(); }
         }
 
         /// <summary>
